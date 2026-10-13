@@ -14,7 +14,8 @@ export function createGitHubClient(token: string) {
     async getRepos() {
       const { data } = await octokit.rest.repos.listForAuthenticatedUser({
         sort: 'updated',
-        per_page: 100
+        per_page: 100,
+        affiliation: 'owner,collaborator,organization_member'
       })
       return data.map(r => ({
         full_name: r.full_name,

@@ -8,7 +8,8 @@ export default defineEventHandler(async (event) => {
 
   setCookie(event, 'pointer-cms-repo', repo, {
     httpOnly: true,
-    secure: false,
+    secure: true,
+    sameSite: 'lax',
     path: '/',
     maxAge: 60 * 60 * 24 * 30
   })

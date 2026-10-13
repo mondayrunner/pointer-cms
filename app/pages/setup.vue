@@ -47,6 +47,7 @@ onMounted(() => {
       <div v-else class="space-y-3">
         <USelectMenu
           v-model="selectedRepo"
+          value-key="value"
           :items="repos.map(r => ({ label: r.full_name, value: r.full_name, description: r.description || '' }))"
           placeholder="Select a repository"
           searchable
