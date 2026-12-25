@@ -8,6 +8,8 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { Miniflare, Response as WorkerResponse, convertV4MiniflareOptions } from 'miniflare'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Cms } from '../src/cms.js'
+import { GitSource } from '../src/source/git.js'
 import { FakeGitHub } from './fake-github.js'
 import { FILES, Repo } from './repo.js'
 
@@ -60,6 +62,16 @@ describe('the hosted version', () => {
     const back = await call(`/callback?code=code&state=${encodeURIComponent(github.searchParams.get('state')!)}`, { headers: { cookie } })
     return { ...s, github, back }
   }
+  /** Signs a person in to the approval screen, in a browser. */
+  async function openReview(path: string) {
+    const start = await call(`/review/sign-in?to=${encodeURIComponent(path)}`)
+    const state = new URL(start.headers.get('location')!).searchParams.get('state')!
+    const back = await call(`/callback?code=code&state=${state}`, { headers: { cookie: start.headers.getSetCookie()[0]!.split(';')[0]! } })
+    const cookies = back.headers.getSetCookie()
+    for (const c of cookies) expect(c).toMatch(/^__Host-.*; Secure; HttpOnly; SameSite=Lax$/)
+    return { status: back.status, to: back.headers.get('location'), cookie: cookies.map((c) => c.split(';')[0]).join('; ') }
+  }
+  const fieldsOf = (html: string) => Object.fromEntries([...html.slice(html.indexOf('class="approve"')).matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]))
   const token = async (data: Record<string, string>) => (await call('/token', form(data))).json() as Promise<{ access_token: string; refresh_token: string; expires_in: number; error?: string }>
   const connect = async (accessToken: string) => {
     const client = new Client({ name: 'test', version: '1' })
@@ -108,8 +120,25 @@ describe('the hosted version', () => {
     expect(textOf(await agent.callTool({ name: 'review_draft', arguments: { draft: 'hi' } }))).toContain('From the agent')
     const { version } = JSON.parse(textOf(await agent.callTool({ name: 'review_draft', arguments: { draft: 'hi' } })))
     expect(await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi' } })).toMatchObject({ isError: true }) // not without a review
-    await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi', version } })
+    expect(textOf(await agent.callTool({ name: 'site_info', arguments: {} }))).toContain('publish_draft gives a link')
+    // The agent cannot publish: it gets the address where the person does.
+    const asked = JSON.parse(textOf(await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi', version, summary: "It's (new) & better" } })))
+    expect(asked).toMatchObject({ live: false, approve_at: `${ORIGIN}/review/acme/bakery/hi?summary=It%27s%20%28new%29%20%26%20better` })
+    expect(repo.show('content/posts/hello.md')).not.toContain('From the agent')
+
+    const path = asked.approve_at.slice(ORIGIN.length)
+    expect(await (await call(path, { headers: { authorization: `Bearer ${t.access_token}` } })).text()).toContain('Sign in with GitHub')
+    const { cookie, to: opened } = await openReview(path)
+    expect(opened).toBe(path)
+    const html = await (await call(path, { headers: { cookie } })).text()
+    expect(html).toContain('<del>Hello</del>')
+    expect(html).toContain('<ins>From the agent</ins>')
+    expect(html).toContain('value="It&#39;s (new) &#38; better"')
+    expect(html).toContain('href="https://pointer-hi.bakery.pages.dev/news/hello"')
+    const done = await call(path, form({ ...fieldsOf(html), summary: 'A new title' }, { cookie }))
+    expect(await done.text()).toContain('<h1>Published</h1>')
     expect(repo.show('content/posts/hello.md')).toContain('title: From the agent')
+    expect(repo.git('log', '-1', '--format=%s', 'main')).toBe('A new title')
     const refused = await agent.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'home', slug: 'home', fields: { price: 1 } } })
     expect(refused).toMatchObject({ isError: true })
     expect(textOf(refused)).toContain('locked')
@@ -122,6 +151,58 @@ describe('the hosted version', () => {
     expect((await token({ grant_type: 'refresh_token', refresh_token: r.refresh_token, client_id: s.client })).error).toBe('invalid_grant')
     github.refreshes = 0
     github.tokens = new Set(['good'])
+  })
+
+  it('lets only the person who signed in publish, and only what was on the screen', async () => {
+    const bakery = new Cms(new GitSource(repo.dir))
+    await bakery.updateEntry('safe', 'posts', 'bread', { title: '<img src=x>Rye', body: 'Rye and wheat.' })
+    const path = '/review/acme/bakery/safe'
+    const { cookie } = await openReview(path)
+
+    const list = await (await call('/review', { headers: { cookie } })).text()
+    expect(list).toContain('href="/review/acme/bakery/safe"')
+    expect(list).not.toContain('secret-client')
+    expect((await call('/review/acme/secret-client/safe', { headers: { cookie } })).status).toBe(404)
+
+    const page = await call(path, { headers: { cookie } })
+    expect(page.headers.get('cache-control')).toBe('no-store')
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'none'")
+    const html = await page.text()
+    expect(html).not.toContain('<img')
+    expect(html).toContain('Rye and <del>spelt.</del><ins>wheat.</ins>')
+    const fields = fieldsOf(html)
+
+    expect((await call(path, form(fields))).status).toBe(401) // no session
+    expect((await call(path, form({ ...fields, proof: 'made-up' }, { cookie }))).status).toBe(403) // a form on another site
+    expect((await call(path, form({ ...fields, version: '' }, { cookie }))).status).toBe(400)
+    await bakery.updateEntry('safe', 'posts', 'bread', { title: 'Added later' })
+    const late = await call(path, form(fields, { cookie }))
+    expect(late.status).toBe(409)
+    expect(await late.text()).toContain('changed after the version you reviewed')
+    expect(repo.show('content/posts/bread.md')).toContain('title: Bread')
+
+    await bakery.updateEntry('safe', 'posts', 'bread', { title: '[TODO]' })
+    const blocked = await (await call(path, { headers: { cookie } })).text()
+    expect(blocked).toContain('still has a placeholder')
+    expect(blocked).not.toContain('Put it live')
+
+    expect((await call('/review/sign-out', { headers: { cookie } })).status).toBe(302)
+    expect(await (await call('/review', { headers: { cookie } })).text()).toContain('Drafts that wait')
+    await call('/review/sign-out', form({ proof: fields.proof! }, { cookie }))
+    expect(await (await call('/review', { headers: { cookie } })).text()).toContain('Sign in with GitHub')
+    await bakery.discard('safe')
+  })
+
+  it('signs in to the approval screen in one browser, and only to a page of its own', async () => {
+    const start = await call('/review/sign-in?to=https://evil.example/review')
+    const state = new URL(start.headers.get('location')!).searchParams.get('state')!
+    expect((await call(`/callback?code=code&state=${state}`)).status).toBe(400) // another browser
+    expect((await openReview('//evil.example')).to).toBe('/review')
+    github.permissions = { pull: true }
+    const refused = await openReview('/review')
+    github.permissions = { pull: true, push: true }
+    expect(refused.status).toBe(403)
+    expect(refused.cookie).not.toContain('pointer-review=')
   })
 
   // Agents differ in where the sign-in comes back and in how much of the request they fill in.

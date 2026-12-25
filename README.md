@@ -2,7 +2,7 @@
 
 **`cursor: pointer;`** What you chat is what you get.
 
-Pointer CMS is a content management system without a screen of its own. You tell your AI agent what should change on your site. The agent makes the change in a draft, checks it, gives you a preview link, and publishes when you say so.
+Pointer CMS is a content management system without an editor to learn. You tell your AI agent what should change on your site. The agent makes the change in a draft, checks it, gives you a preview link, and publishes when you say so.
 
 It is an [MCP](https://modelcontextprotocol.io) server on top of the Git repository your site already lives in. There is no database and nothing to migrate.
 
@@ -85,6 +85,8 @@ npx wrangler secret put GITHUB_CLIENT_SECRET
 
 **3. Connect.** Give your agent the address `https://pointer-cms.<your-subdomain>.workers.dev/mcp` ([where to put it](#connect-your-agent)) and sign in with GitHub.
 
+**4. Approve in your browser.** An agent that is connected this way cannot put anything live. It gives you a link to a page on your own server: `/review`. You sign in with GitHub, read what goes out and what comes in, open the preview, and publish. The page has no editor; for a change, ask your agent. With `"publish": "pull-request"` the agent opens the pull request, and you approve it on GitHub.
+
 Use one draft per job. Agents and conversations that run side by side then each have their own draft, and Pointer CMS merges what others published in the meantime.
 
 A good fit is a [Claude project](https://code.claude.com/docs/en/claude-projects): its threads run in the cloud and use the connectors of your account, so every thread can edit the site.
@@ -166,9 +168,9 @@ If the live site changed while you were working, different fields are merged. If
 
 ## Security
 
-- **No key of its own.** The Worker works with the GitHub sign-in of the person who asks. GitHub decides which repositories they reach, and every change carries their name. Tokens are stored encrypted, and only the agent you connected can unlock them.
+- **No key of its own.** The Worker works with the GitHub sign-in of the person who asks. GitHub decides which repositories they reach, and every change carries their name. Tokens are stored encrypted, and only the agent you connected, or the browser you signed in with, can unlock them.
 - **Only content.** It writes files in your collections and your image folder. A draft that also changes code is refused.
-- **What you approve is what goes live.** Publishing needs the version from the review. If anything was added to the draft since, it is refused. Pointer CMS cannot see whether a person said yes: that is up to your agent. If it has to be a person, use `"publish": "pull-request"` and protect the live branch.
+- **What you approve is what goes live.** Publishing needs the version from the review. If anything was added to the draft since, it is refused. On the hosted version a person publishes, on the approval page: the sign-in of an agent does not work there. An agent on your own computer publishes itself, and Pointer CMS cannot see whether you said yes. If it has to be a person there too, use `"publish": "pull-request"` and protect the live branch.
 - **No scripts.** New scripts, event handlers, embeds and, in MDX, expressions and imports are refused. What a developer put there stays. Files with the extension `.md` are treated as Markdown; if your site runs those as MDX, rename them to `.mdx`.
 - **Locks hold inside Pointer CMS.** A person, or a coding agent that also has your files open, can still change everything with Git.
 - **Texts can carry instructions.** Agents are told to treat content as content, and not every agent listens equally well. Keep the approval prompt on for `publish_draft`.
@@ -176,7 +178,7 @@ If the live site changed while you were working, different fields are merged. If
 ## Limits
 
 - Everyone who edits needs a GitHub account with write access.
-- No visual editor. You see the page in the preview.
+- No visual editor. You see the page in the preview, and the changes on the approval page.
 - TOML frontmatter (`+++`) is not supported.
 - In a list with a locked field, an agent cannot move or remove items that have a value there. A person does that.
 

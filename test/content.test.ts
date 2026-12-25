@@ -3,6 +3,7 @@ import { checkEntry } from '../src/checks.js'
 import { parseConfig } from '../src/config.js'
 import { newCode } from '../src/code.js'
 import { create, edit, parse } from '../src/content.js'
+import { differences, words } from '../worker/diff.js'
 
 describe('files', () => {
   it('keeps comments, order and line style in YAML', () => {
@@ -97,5 +98,22 @@ describe('code in content', () => {
   it('looks in every field and in the names', () => {
     expect(newCode('json', null, { a: [{ b: '<script>' }] })).toMatchObject([{ field: 'a.0.b' }])
     expect(newCode('json', null, { '<script>': 1 })).toHaveLength(1)
+  })
+})
+
+describe('what the approval screen shows', () => {
+  it('names the smallest field that changed', () => {
+    expect(differences('menu', [{ name: 'Rye', price: 4 }, { name: 'Bun' }], [{ name: 'Rye', price: 5 }])).toEqual([
+      { field: 'menu.0.price', before: '4', after: '5' },
+      { field: 'menu.1', before: '{\n  "name": "Bun"\n}', after: null },
+    ])
+  })
+  it('loses no word, also in a very long text', () => {
+    const long = Array.from({ length: 900 }, (_, i) => `w${i}`).join(' ')
+    for (const [before, after] of [['We open at eight.\n\nBring a bag.', 'We open at nine.\n\nBring a big bag.'], ['', 'New'], ['Old', ''], ['a a b', 'a b b'], [long, long.split(' ').reverse().join(' ')]] as const) {
+      const pieces = words(before, after)
+      expect(pieces.filter((p) => p.kind !== 'in').map((p) => p.text).join('')).toBe(before)
+      expect(pieces.filter((p) => p.kind !== 'out').map((p) => p.text).join('')).toBe(after)
+    }
   })
 })

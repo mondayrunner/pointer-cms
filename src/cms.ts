@@ -377,6 +377,12 @@ export class Cms {
     return { blocks: found.flat().filter((f) => f.level === 'block').map(line), warnings: found.flat().filter((f) => f.level === 'warning').map(line) }
   }
 
+  /** Whether this person may publish, and what publishing does here. */
+  async publishing() {
+    const { config } = await this.live()
+    return { can_publish: RANK[(await this.source.access()).role] >= RANK[config.publishers], pull_request: config.publish === 'pull-request' }
+  }
+
   async review(name: string) {
     const { config, draft: d } = await this.open(name)
     const { entries, images, code } = await this.diff(config, d)
@@ -472,15 +478,25 @@ export class Cms {
   // ---------------------------------------------------------------- publish
 
   /** `version` is what review showed. Someone else may work in the same draft, and nobody has seen what they added. */
-  async publish(name: string, summary?: string, version?: string): Promise<Record<string, unknown>> {
+  private async ready(name: string, version?: string) {
     const { config, draft: d } = await this.open(name)
-    if (version !== undefined && !(version.length >= 7 && d.head.startsWith(version))) throw new CmsError(`Not published: draft "${name}" changed after the version you reviewed. Run review_draft again and show the person what is in it now.`)
-    await this.requireRole(config.publishers, 'publish')
+    if (version !== undefined && !(version.length >= 7 && d.head.startsWith(version))) throw new CmsError(`Not published: draft "${name}" changed after the version you reviewed. Look at the draft again: run review_draft and show the person what is in it now.`)
     if (!d.files.length) throw new CmsError(`Draft "${name}" has no changes.`)
     const { entries, code } = await this.diff(config, d)
     if (code.length && config.publish === 'merge') throw new CmsError(`Not published: this draft also changes code (${code.join(', ')}). A developer merges it, with a pull request.`)
     const { blocks, warnings } = await this.checks(config, d, entries)
     if (blocks.length) throw new CmsError(`Not published. First fix:\n${blocks.map((b) => `- ${b}`).join('\n')}`)
+    return { config, d, entries, warnings }
+  }
+
+  /** Stops where publish would stop, and publishes nothing. */
+  async assertReady(name: string, version?: string) {
+    await this.ready(name, version)
+  }
+
+  async publish(name: string, summary?: string, version?: string): Promise<Record<string, unknown>> {
+    await this.requireRole((await this.live()).config.publishers, 'publish')
+    const { config, d, entries, warnings } = await this.ready(name, version)
 
     const heading = summary ? oneLine(summary) : `Publish ${name}`
     const lines = d.commits.filter((c) => TRAILER.exec(c.message)?.[1] !== 'refresh').map((c) => `- ${title(c)}`).join('\n')

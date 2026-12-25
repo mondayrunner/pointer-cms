@@ -9,6 +9,7 @@ import { Cms } from '../src/cms.js'
 import { createServer } from '../src/mcp.js'
 import { GitHubSource } from '../src/source/github.js'
 import { consentPage, homePage, messagePage } from './pages.js'
+import { base64url, beginSignIn, endSignIn, isReviewState, random, reviewAddress, reviewScreen, startSession } from './review.js'
 
 interface Env {
   OAUTH_KV: KVNamespace
@@ -36,7 +37,7 @@ const mcp = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const { githubToken, sites: allowed } = (ctx as ExecutionContext & { props: Props }).props
     const sites = Object.fromEntries(repos(env).filter((r) => allowed.includes(r)).map((r) => [r, new Cms(new GitHubSource(r, githubToken))]))
-    return createMcpHandler(() => createServer({ sites }), { responseMode: 'json' }).fetch(request)
+    return createMcpHandler(() => createServer({ sites, approveAt: (site, draft, summary) => reviewAddress(new URL(request.url).origin, site, draft, summary) }), { responseMode: 'json' }).fetch(request)
   },
 }
 
@@ -65,8 +66,6 @@ async function githubToken(env: Env, params: Record<string, string>): Promise<Gi
 // Ask for a new token well before GitHub's own ends.
 const lifetime = (t: GitHubToken) => Math.max(60, (t.expires_in ?? EIGHT_HOURS) - 600)
 
-const base64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-
 const html = (body: string, status = 200, headers = new Headers()) => {
   headers.set('content-type', 'text/html; charset=utf-8')
   headers.set('x-content-type-options', 'nosniff')
@@ -94,8 +93,12 @@ async function answerConsent(request: Request, env: Env) {
     return new Response(null, { status: 302, headers: denied.headers })
   }
   const approved = await env.OAUTH_PROVIDER.approveConsent(request, handle, { scope: [SCOPE] })
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
+  const verifier = random()
   const { state, headers } = await env.OAUTH_PROVIDER.beginUpstream(approved.request, { data: { verifier }, headers: approved.headers })
+  return redirect(await gitHubAddress(request, env, state, verifier), headers)
+}
+
+async function gitHubAddress(request: Request, env: Env, state: string, verifier: string) {
   const to = new URL('https://github.com/login/oauth/authorize')
   to.search = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID,
@@ -104,8 +107,17 @@ async function answerConsent(request: Request, env: Env) {
     code_challenge: base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))),
     code_challenge_method: 'S256',
   }).toString()
-  return redirect(to.href, headers)
+  return to.href
 }
+
+/** The person behind a GitHub token, and the sites here that they may change. */
+async function whoIs(env: Env, token: string) {
+  const access = await Promise.all(repos(env).map(async (repo) => ({ repo, ...(await new GitHubSource(repo, token).access()) })))
+  return { login: access[0]?.login, sites: access.filter((a) => a.role !== 'none' && a.role !== 'read').map((a) => a.repo) }
+}
+
+const noAccess = (login: string | null | undefined, headers: Headers) =>
+  html(messagePage('No access', `The GitHub account ${login ?? ''} may not change any of the sites here. Ask the owner of the repository to give you write access, and to install the GitHub App on it.`), 403, headers)
 
 async function finish(request: Request, env: Env) {
   const { request: auth, data, headers } = await env.OAUTH_PROVIDER.finishUpstream<{ verifier: string }>(request)
@@ -113,11 +125,8 @@ async function finish(request: Request, env: Env) {
   if (!code) return redirect(authorizationErrorRedirect(auth, 'access_denied'), headers)
 
   const token = await githubToken(env, { code, code_verifier: data.verifier, redirect_uri: new URL('/callback', request.url).href })
-  const access = await Promise.all(repos(env).map(async (repo) => ({ repo, ...(await new GitHubSource(repo, token.access_token).access()) })))
-  const login = access[0]?.login
-  const sites = access.filter((a) => a.role !== 'none' && a.role !== 'read').map((a) => a.repo)
-  if (!login || !sites.length)
-    return html(messagePage('No access', `The GitHub account ${login ?? ''} may not change any of the sites here. Ask the owner of the repository to give you write access, and to install the GitHub App on it.`), 403, headers)
+  const { login, sites } = await whoIs(env, token.access_token)
+  if (!login || !sites.length) return noAccess(login, headers)
 
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
     request: auth,
@@ -130,18 +139,44 @@ async function finish(request: Request, env: Env) {
   return redirect(redirectTo, headers)
 }
 
+// ------------------------------------------------------------------ approval screen
+
+async function finishReviewSignIn(request: Request, env: Env) {
+  const started = endSignIn(request)
+  if (!started) return html(messagePage('That did not work', 'This sign-in expired or was opened in another browser.', '/review'), 400)
+  const headers = new Headers({ 'set-cookie': started.cookie })
+  const code = new URL(request.url).searchParams.get('code')
+  if (!code) return redirect('/review', headers)
+  const token = await githubToken(env, { code, code_verifier: started.verifier, redirect_uri: new URL('/callback', request.url).href })
+  const { login, sites } = await whoIs(env, token.access_token)
+  if (!login || !sites.length) return noAccess(login, headers)
+  headers.append('set-cookie', await startSession(env.OAUTH_KV, { login, sites, githubToken: token.access_token }, lifetime(token)))
+  return redirect(started.to, headers)
+}
+
+async function review(request: Request, env: Env) {
+  if (new URL(request.url).pathname === '/review/sign-in') {
+    const { state, verifier, cookie } = beginSignIn(request)
+    return redirect(await gitHubAddress(request, env, state, verifier), new Headers({ 'set-cookie': cookie }))
+  }
+  const { body, status, cookie, to } = await reviewScreen(request, env.OAUTH_KV, (site, token) => new Cms(new GitHubSource(site, token)))
+  const headers = new Headers({ 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) })
+  return to ? redirect(to, headers) : html(body, status, headers)
+}
+
 const site = {
   async fetch(request: Request, env: Env) {
-    const { pathname, origin } = new URL(request.url)
+    const { pathname, origin, searchParams } = new URL(request.url)
     try {
       if (pathname === '/' && request.method === 'GET') return html(homePage(`${origin}/mcp`, !!env.GITHUB_CLIENT_ID && !!env.GITHUB_CLIENT_SECRET && repos(env).length > 0))
       if (pathname === '/authorize' && request.method === 'GET') return await showConsent(request, env)
       if (pathname === '/authorize' && request.method === 'POST') return await answerConsent(request, env)
-      if (pathname === '/callback' && request.method === 'GET') return await finish(request, env)
+      if (pathname === '/callback' && request.method === 'GET') return await (isReviewState(searchParams.get('state')) ? finishReviewSignIn : finish)(request, env)
+      if ((pathname === '/review' || pathname.startsWith('/review/')) && (request.method === 'GET' || request.method === 'POST')) return await review(request, env)
     } catch (e) {
       if (e instanceof AuthorizationError || e instanceof OAuthError) return html(messagePage('That did not work', 'This sign-in expired or was opened in another browser. Go back to your agent and connect again.'), 400)
       console.error('[pointer-cms]', e)
-      return html(messagePage('That did not work', 'Something went wrong while signing in. Go back to your agent and connect again.'), 500)
+      return html(messagePage('That did not work', 'Something went wrong in Pointer CMS itself. Try again, or connect again from your agent.'), 500)
     }
     return html(messagePage('Not found', 'There is no page here.'), 404)
   },
