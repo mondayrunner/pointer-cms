@@ -1,6 +1,7 @@
 // What stands in the way of publishing. A blocker stops a publish; a warning is for the person to decide.
+import { newCode } from './code.js'
 import type { Collection, Config, Field, Format } from './config.js'
-import { BODY, getPath, type Data } from './content.js'
+import { BODY, getPath, same, type Data } from './content.js'
 import { CmsError } from './errors.js'
 
 export interface Finding {
@@ -11,7 +12,6 @@ export interface Finding {
 
 const DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/
 const PLACEHOLDER = /\[(?:placeholder|todo|tbd|tk|name|number|date|link|source)\b[^\]]*\](?!\()|\bTODO\b|\blorem ipsum\b/i
-const ACTIVE_HTML = /<\s*(script|iframe|object|embed)\b|\bjavascript:|<[^>]+\son\w+\s*=/i
 
 const describe = (v: unknown) => (Array.isArray(v) ? 'a list' : v === null ? 'empty' : typeof v === 'object' ? 'a group of fields' : `a ${typeof v}`)
 const empty = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length)
@@ -57,10 +57,14 @@ export function typeProblem(f: Field, value: unknown): string | null {
   }
 }
 
+export const codeMessage = (code: string) => `has a script or other code (${code}). A developer adds that in the repository. In MDX, write a brace as \\{ to show it`
+
 export interface CheckContext {
   config: Config
   /** The entry as it is live now, so an old problem does not block a new edit. */
   live: Data | null
+  /** The content is live already, so code in it is there because a developer put it there. */
+  trusted?: boolean
   exists(repoPath: string): Promise<boolean>
   entryExists(collection: string, slug: string): Promise<boolean>
 }
@@ -95,13 +99,15 @@ export async function checkEntry(col: Collection, format: Format, data: Data, ct
       if (value === before) return
       const hit = PLACEHOLDER.exec(value)
       if (hit) add('block', path, `still has a placeholder: "${hit[0]}"`)
-      if (ACTIVE_HTML.test(value)) add('block', path, 'has a script or embed. A developer adds those in the code')
-      if (format === 'mdx' && path === BODY && /^(import|export)\s/m.test(value)) add('block', path, 'has an import or export. A developer adds those in the code')
       if (/!\[\s*\]\(/.test(value)) add('warning', path, 'has an image without alt text')
     } else if (value && typeof value === 'object') {
       for (const [k, v] of Object.entries(value)) walk(v, (before as Data | null | undefined)?.[k], path ? `${path}.${k}` : k)
     }
   }
   walk(data, ctx.live, '')
+  if (ctx.trusted) return out
+  for (const { field, code } of newCode(format, ctx.live, data)) add('block', field, codeMessage(code))
+  // Pointer CMS does not change a locked field, but a person can in the draft's branch. Whoever publishes should see it.
+  for (const [path, f] of Object.entries(col.fields)) if (f.locked && !same(getPath(data, path), ctx.live ? getPath(ctx.live, path) : undefined)) add('warning', path, 'is locked, and changed outside Pointer CMS')
   return out
 }

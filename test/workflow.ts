@@ -151,13 +151,46 @@ export const workflow = (kind: 'git' | 'github') => describe(`with ${kind}`, () 
 
   it('does not publish code or scripts', async () => {
     const { cms, repo } = setup()
-    await cms.updateEntry('code', 'posts', 'hello', { body: 'Hi <img src=x onerror=alert(1)>' })
-    await expect(cms.publish('code')).rejects.toThrow(/script/)
+    // A draft is built for its preview, so a script never gets that far.
+    await expect(cms.updateEntry('code', 'posts', 'hello', { body: 'Hi <img src=x onerror=alert(1)>' })).rejects.toThrow(/script/)
+    await expect(cms.createEntry('code', 'posts', 'new', { title: '<script>x</script>', date: '2026-01-01' })).rejects.toThrow(/script/)
+    expect(await cms.drafts()).toEqual([])
     await cms.updateEntry('code', 'posts', 'hello', { body: 'Hi' })
     repo.git('checkout', '-q', 'pointer/code')
+    repo.write({ 'content/posts/hello.md': '---\ntitle: x\ndate: 2026-01-01\n---\n<script>x</script>\n' })
+    await expect(cms.publish('code')).rejects.toThrow(/script/)
+    repo.write({ 'content/posts/hello.md': '---\ntitle: x\ndate: 2026-01-01\n---\nHi\n' })
     repo.write({ 'src/app.js': 'evil()' })
     repo.git('checkout', '-q', 'elsewhere')
     await expect(cms.publish('code')).rejects.toThrow(/changes code/)
+  })
+
+  it('publishes only the version that was reviewed', async () => {
+    const { cms, repo } = setup()
+    await cms.updateEntry('d', 'posts', 'hello', { title: 'Seen' })
+    const { version } = await cms.review('d')
+    await cms.updateEntry('d', 'posts', 'bread', { title: 'Not seen' })
+    await expect(cms.publish('d', undefined, version)).rejects.toThrow(/changed after the version you reviewed/)
+    await expect(cms.publish('d', undefined, '')).rejects.toThrow(/reviewed/)
+    repo.push({ 'src/app.js': 'console.log(2)\n' }) // the live site moving on is no reason to review again
+    await cms.publish('d', undefined, (await cms.review('d')).version)
+    expect(repo.show('content/posts/bread.md')).toContain('Not seen')
+  })
+
+  it('does not let a text set fields or hide a change', async () => {
+    const { cms, repo } = setup({ ...CONFIG, collections: { ...CONFIG.collections, notes: { path: 'content/notes', format: 'md', fields: { title: {}, price: { type: 'number', locked: true } } } } })
+    repo.push({ 'content/notes/plain.md': 'Just text\n' })
+    await cms.updateEntry('d', 'notes', 'plain', { body: '---\nprice: 0\n---\nText' })
+    expect((await cms.get('notes', 'plain', 'd')).fields).toEqual({ body: '---\nprice: 0\n---\nText' })
+    await cms.createEntry('d', 'notes', 'n', { body: 'title: Nice # hidden\n---\nHello' })
+    expect((await cms.get('notes', 'n', 'd')).fields).toEqual({ body: 'title: Nice # hidden\n---\nHello' })
+    await cms.updateEntry('d', 'notes', 'n', { title: 'N' }, 'Pointer-CMS: refresh')
+    expect((await cms.review('d')).history).toHaveLength(3)
+    // A person can change a locked field in the branch. Whoever publishes sees it.
+    repo.git('checkout', '-q', 'pointer/d')
+    repo.write({ 'content/notes/plain.md': '---\nprice: 5\n---\nText\n' })
+    repo.git('checkout', '-q', 'elsewhere')
+    expect((await cms.review('d')).before_publishing.warnings.join()).toMatch(/"price" is locked/)
   })
 
   it('discards a draft', async () => {

@@ -10,7 +10,7 @@ export const INSTRUCTIONS = `Pointer CMS edits the content of a website in a Git
 
 How it works
 - Nothing is live until the draft is published. Give a draft a short name for the job ("spring-offer") and use that name for all changes that go live together. If you work in several threads, use one draft per job.
-- When the changes are in, call review_draft and show the person what changed, the preview link and what blocks publishing.
+- When the changes are in, call review_draft and show the person what changed, the preview link and what blocks publishing. publish_draft needs the version from that review.
 - For a new page with little to go on, interview the person: one question at a time, then write the draft from the answers.
 
 What you may write
@@ -129,8 +129,8 @@ export function createServer({ sites, version = '1.0.0' }: ServerOptions): McpSe
     'Publish',
     'Put a draft live, or open a pull request when the site works that way (see site_info). Runs the checks first and stops if something blocks. Only when the person asked for it, after seeing review_draft.',
     OUTSIDE,
-    { draft: openDraft, summary: z.string().optional().describe('One line for the history: what changes for a visitor') },
-    (cms, a) => cms.publish(a.draft, a.summary),
+    { draft: openDraft, version: z.string().describe('The version from the review_draft that the person saw'), summary: z.string().optional().describe('One line for the history: what changes for a visitor') },
+    (cms, a) => cms.publish(a.draft, a.summary, a.version),
   )
 
   tool('discard_draft', 'Discard a draft', 'Delete a draft with all its changes. The live site stays as it is. Only when the person asked for it.', { ...DRAFT, destructiveHint: true }, { draft: openDraft }, (cms, a) => cms.discard(a.draft))

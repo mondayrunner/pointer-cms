@@ -148,7 +148,7 @@ Without `fields`, an agent may change every field of a collection.
 | Publish | One commit on the live branch, or a pull request |
 | Undo, restore | A new commit with the earlier text |
 
-Before a publish it checks required fields, types, references, missing images, placeholders and scripts. Something that blocks stops the publish. A warning is up to you. Run the same checks on all your content, for example in CI, with `pointer-cms check`.
+Before a publish it checks required fields, types, references, missing images, placeholders and scripts. Something that blocks stops the publish. Code is refused earlier, when the agent writes it, because your host already builds a draft for its preview. A warning is up to you. Run the same checks on all your content, for example in CI, with `pointer-cms check`.
 
 If the live site changed while you were working, different fields are merged. If the same field changed on both sides, Pointer CMS stops and shows both versions.
 
@@ -160,7 +160,9 @@ If the live site changed while you were working, different fields are merged. If
 
 - **No key of its own.** The Worker works with the GitHub sign-in of the person who asks. GitHub decides which repositories they reach, and every change carries their name. Tokens are stored encrypted, and only the agent you connected can unlock them.
 - **Only content.** It writes files in your collections and your image folder. A draft that also changes code is refused.
-- **Locks hold inside Pointer CMS.** A person, or a coding agent that also has your files open, can still change everything with Git. For a hard rule on who publishes, protect the live branch on GitHub and use `"publish": "pull-request"`.
+- **What you approve is what goes live.** Publishing needs the version from the review. If anything was added to the draft since, it is refused. Pointer CMS cannot see whether a person said yes: that is up to your agent. If it has to be a person, use `"publish": "pull-request"` and protect the live branch.
+- **No scripts.** New scripts, event handlers, embeds and, in MDX, expressions and imports are refused. What a developer put there stays. Files with the extension `.md` are treated as Markdown; if your site runs those as MDX, rename them to `.mdx`.
+- **Locks hold inside Pointer CMS.** A person, or a coding agent that also has your files open, can still change everything with Git.
 - **Texts can carry instructions.** Agents are told to treat content as content, and not every agent listens equally well. Keep the approval prompt on for `publish_draft`.
 
 ## Limits

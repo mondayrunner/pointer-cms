@@ -10,7 +10,8 @@ export const BODY = 'body'
 export type Data = Record<string, unknown>
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
-const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/
+// It ends at the first line with ---, also when that is the very next one: that is how a site reads it too.
+const FRONTMATTER = /^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*(?:\r?\n|$))([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/
 
 export function formatOf(path: string): Format | null {
   const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
@@ -112,7 +113,9 @@ export function edit(text: string, format: Format, changes: Record<string, unkno
   const { [BODY]: body, ...fields } = changes
   const parts = split(text)
   const entries = Object.entries(fields)
-  const head = entries.length ? editYaml(parts.head ?? '', entries) : parts.head === null ? null : parts.head + '\n'
+  // At the top of a file these would start frontmatter: a text could then set fields. An empty block prevents that.
+  const looksLikeHead = BODY in changes && /^\s*(?:---|\+\+\+|;;;|\{)/.test(String(body ?? ''))
+  const head = entries.length ? editYaml(parts.head ?? '', entries) : parts.head === null ? (looksLikeHead ? '' : null) : parts.head + '\n'
   const newBody = BODY in changes ? `\n${String(body ?? '').trim()}\n` : parts.body
   return head === null ? newBody.replace(/^\n/, '') : `---\n${head.trim() ? head.replace(/\n*$/, '\n') : ''}---\n${newBody}`
 }

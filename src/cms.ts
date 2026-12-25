@@ -4,7 +4,8 @@
 // - a draft is a branch ("pointer/<name>"), so every conversation can have its own;
 // - a change is one commit on that branch, so it can be undone on its own;
 // - a publish is one commit on the live branch, so every earlier version can come back.
-import { assertEditable, checkEntry, typeProblem, type Finding } from './checks.js'
+import { assertEditable, checkEntry, codeMessage, typeProblem, type Finding } from './checks.js'
+import { newCode } from './code.js'
 import { CONFIG_FILE, parseConfig, type Collection, type Config, type Format } from './config.js'
 import { BODY, changedFields, create, edit, formatOf, getPath, parse, same, type Data } from './content.js'
 import { CmsError, StaleError } from './errors.js'
@@ -13,7 +14,8 @@ import type { Commit, FileChange, Files, Role, Source } from './source/types.js'
 
 const PREFIX = 'pointer/'
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-const TRAILER = /^Pointer-CMS: (change|refresh|publish)$/m
+// Only the last line counts: the lines above it hold text from the agent.
+const TRAILER = /(?:^|\n)Pointer-CMS: (change|refresh|publish)\s*$/
 const RANK: Record<Role, number> = { none: 0, read: 1, write: 2, maintain: 3, admin: 4 }
 
 interface EntryRef {
@@ -241,8 +243,10 @@ export class Cms {
       const format = c.format ?? entries[0]?.format ?? 'md'
       this.validate(c, name, format, fields)
       const path = `${c.path}/${slug}.${format}`
+      const text = create(format, fields)
+      this.assertOnlyAsked(format, null, parse(text, format), fields)
       if (await this.source.exists(path, ref)) throw new CmsError(`${path} already exists.`)
-      return { files: new Map([[path, create(format, fields)]]), title: `New ${name}/${slug}`, note, result: { draft, created: `${name}/${slug}`, address: this.address(config, { collection: name, slug }) } }
+      return { files: new Map([[path, text]]), title: `New ${name}/${slug}`, note, result: { draft, created: `${name}/${slug}`, address: this.address(config, { collection: name, slug }) } }
     })
   }
 
@@ -257,6 +261,15 @@ export class Cms {
     }
   }
 
+  /** What the file says now, against what was asked: no other field moved along, and no code came in. */
+  private assertOnlyAsked(format: Format, before: Data | null, after: Data, fields: Data) {
+    const asked = new Set(Object.keys(fields).map((p) => p.split('.')[0]))
+    const other = changedFields(before, after).filter((f) => !asked.has(f) && !(f === BODY && !before))
+    if (other.length) throw new CmsError(`Not changed: this would also change ${other.map((f) => `"${f}"`).join(' and ')}.`)
+    const code = newCode(format, before, after)[0]
+    if (code) throw new CmsError(`Not changed: "${code.field}" ${codeMessage(code.code)}.`)
+  }
+
   async updateEntry(draft: string, name: string, slug: string, fields: Data, note?: string) {
     return this.change(draft, async ({ config, ref }) => {
       const c = this.collection(config, name)
@@ -266,8 +279,10 @@ export class Cms {
       // null clears a field
       const next = edit(text, entry.format, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v === null ? undefined : v])))
       const before = parse(text, entry.format)
-      const changed = changedFields(before, parse(next, entry.format))
+      const after = parse(next, entry.format)
+      const changed = changedFields(before, after)
       if (!changed.length) throw new CmsError('That is already what it says. Nothing changed.')
+      this.assertOnlyAsked(entry.format, before, after, fields)
       return { files: new Map([[entry.path, next]]), title: `Change ${name}/${slug}: ${Object.keys(fields).join(', ')}`, note, result: { draft, changed: `${name}/${slug}`, fields: changed } }
     })
   }
@@ -340,10 +355,11 @@ export class Cms {
     }))
   }
 
-  private async check(config: Config, entry: EntryRef, data: Data, live: Data | null, ref: string): Promise<Finding[]> {
+  private async check(config: Config, entry: EntryRef, data: Data, live: Data | null, ref: string, trusted = false): Promise<Finding[]> {
     return checkEntry(config.collections[entry.collection]!, entry.format, data, {
       config,
       live,
+      trusted,
       exists: (p) => this.source.exists(p, ref),
       entryExists: async (c, slug) => (await this.entries(config, c, ref)).some((e) => e.slug === slug),
     })
@@ -362,6 +378,7 @@ export class Cms {
     const pages = entries.filter((e) => e.after).map((e) => this.address(config, e.ref)).filter((a): a is string => !!a)
     return {
       draft: name,
+      version: d.head.slice(0, 12),
       preview: await this.preview(config, d, pages),
       changes: this.changesOf(entries),
       new_images: images.length ? images : undefined,
@@ -414,8 +431,8 @@ export class Cms {
     const { files, conflicts } = await this.merge(config, d)
     if (conflicts.length)
       return { draft: name, result: 'Not updated: the same fields changed on both sides. Ask the person which one it should be, put the live text in the draft with update_entry, and try again.', conflicts }
-    await this.source.commit({ branch: d.branch, files, base: d.live, parents: [d.head, d.live], message: message(`Bring draft ${name} up to date with the live site`, 'refresh') })
-    return { draft: name, result: 'Up to date with the live site.' }
+    const sha = await this.source.commit({ branch: d.branch, files, base: d.live, parents: [d.head, d.live], message: message(`Bring draft ${name} up to date with the live site`, 'refresh') })
+    return { draft: name, version: sha.slice(0, 12), result: 'Up to date with the live site.' }
   }
 
   /** The files of the draft as they should be on top of the live site. */
@@ -448,8 +465,10 @@ export class Cms {
 
   // ---------------------------------------------------------------- publish
 
-  async publish(name: string, summary?: string): Promise<Record<string, unknown>> {
+  /** `version` is what review showed. Someone else may work in the same draft, and nobody has seen what they added. */
+  async publish(name: string, summary?: string, version?: string): Promise<Record<string, unknown>> {
     const { config, draft: d } = await this.open(name)
+    if (version !== undefined && !(version.length >= 7 && d.head.startsWith(version))) throw new CmsError(`Not published: draft "${name}" changed after the version you reviewed. Run review_draft again and show the person what is in it now.`)
     await this.requireRole(config.publishers, 'publish')
     if (!d.files.length) throw new CmsError(`Draft "${name}" has no changes.`)
     const { entries, code } = await this.diff(config, d)
@@ -470,7 +489,7 @@ export class Cms {
       const updated = await this.refresh(name)
       if ('conflicts' in updated) throw new CmsError(`Not published: the live site changed in the same places.\n${updated.conflicts!.map((c) => `- ${c.entry}: "${c.field}"`).join('\n')}\nRun update_draft to see both versions.`)
       // The checks above were on the old state. Check the merged draft, not the one before it.
-      return this.publish(name, summary)
+      return this.publish(name, summary, updated.version)
     }
 
     // Up to date, so the draft is the live site plus its changes: the same tree, as one commit.
@@ -526,7 +545,7 @@ export class Cms {
       for (const e of entries) {
         const entry = `${name}/${e.slug}`
         try {
-          for (const f of await this.check(config, e, parse(texts.get(e.path)!, e.format), null, sha)) out.push({ entry, ...f })
+          for (const f of await this.check(config, e, parse(texts.get(e.path)!, e.format), null, sha, true)) out.push({ entry, ...f })
         } catch (err) {
           out.push({ entry, level: 'block', field: '(file)', message: (err as Error).message })
         }

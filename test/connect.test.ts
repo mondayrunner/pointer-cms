@@ -106,7 +106,9 @@ describe('the hosted version', () => {
     expect(agent.getInstructions()).toContain('only when the person asks')
     await agent.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'posts', slug: 'hello', fields: { title: 'From the agent' } } })
     expect(textOf(await agent.callTool({ name: 'review_draft', arguments: { draft: 'hi' } }))).toContain('From the agent')
-    await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi' } })
+    const { version } = JSON.parse(textOf(await agent.callTool({ name: 'review_draft', arguments: { draft: 'hi' } })))
+    expect(await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi' } })).toMatchObject({ isError: true }) // not without a review
+    await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi', version } })
     expect(repo.show('content/posts/hello.md')).toContain('title: From the agent')
     const refused = await agent.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'home', slug: 'home', fields: { price: 1 } } })
     expect(refused).toMatchObject({ isError: true })

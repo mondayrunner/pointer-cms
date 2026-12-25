@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { checkEntry } from '../src/checks.js'
 import { parseConfig } from '../src/config.js'
+import { newCode } from '../src/code.js'
 import { create, edit, parse } from '../src/content.js'
 
 describe('files', () => {
@@ -50,4 +51,33 @@ it('does not let an old problem block a new edit', async () => {
   expect(await checkEntry(config.collections.a!, 'md', { title: 'B', body: '<script>x</script>' }, ctx)).toEqual([])
   expect(await checkEntry(config.collections.a!, 'md', { body: 'See [Name](https://x.nl), [link](/y) and [1]' }, ctx)).toEqual([])
   expect(await checkEntry(config.collections.a!, 'mdx', { body: 'import x from "y"' }, ctx)).toMatchObject([{ level: 'block' }])
+})
+
+describe('code in content', () => {
+  const md = (body: string, before?: string) => newCode('md', before === undefined ? null : { body: before }, { body }).length > 0
+  const mdx = (body: string, before?: string) => newCode('mdx', before === undefined ? null : { body: before }, { body }).length > 0
+
+  it.each([
+    '<script>x</script>', '<SCRIPT src=x>', '<svg/onload=alert(1)>', '<img src="x"onerror="alert(1)">', '<a title=">" onclick=x()>', '<img\nonerror\n=x>',
+    '<a href="javascript:x">', '<a href="javascript&#58;x">', '<a href="java&Tab;script&colon;x">', '<a href=" &#x6a;avascript:x">', '[a](javascript:x)', '[a](javascript\\:x)', '[a](<java\nscript:x>)', '[a]: javascript:x',
+    '<iframe src=x>', '<base href=x>', '<meta http-equiv=refresh>', 'javascript:x',
+  ])('finds %s', (body) => expect(md(body)).toBe(true))
+
+  it.each(['A < b and c > d', 'In JavaScript: a list', 'Use <strong>bold</strong> on Monday', 'a { b }', '<img src="/a.png" alt="On time">', 'Online = always'])('leaves %s alone', (body) => expect(md(body)).toBe(false))
+
+  it('finds what MDX would run, also when it hides in code that was there', () => {
+    for (const body of ['{process.env.X}', 'Hi {f()}', '```\n{x}', '<A b={1} />', '\\\\{x}', 'import x from "y"', 'a\n\nexport const a = 1', '{', 'a }']) expect(mdx(body)).toBe(true)
+    expect(mdx('A \\{ brace \\} and <Note>text</Note>')).toBe(false)
+    const old = 'import A from "a"\n\nHi {name}, see <A b={1} />.\n\n{"}" + "x"}'
+    expect(mdx(old.replace('Hi', 'Hello'), old)).toBe(false)
+    expect(mdx(old.replace('{name}', '{evil()}'), old)).toBe(true)
+    expect(mdx(old.replace('"x"', 'evil()'), old)).toBe(true)
+    expect(mdx(old + ' {name}', old)).toBe(true)
+    expect(mdx('export const a = [\n  evil()\n]', 'export const a = [\n  1\n]')).toBe(true)
+  })
+
+  it('looks in every field and in the names', () => {
+    expect(newCode('json', null, { a: [{ b: '<script>' }] })).toMatchObject([{ field: 'a.0.b' }])
+    expect(newCode('json', null, { '<script>': 1 })).toHaveLength(1)
+  })
 })
