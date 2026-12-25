@@ -3,7 +3,7 @@
   "name": "pointer-cms",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
-  // global_fetch_strictly_public: needed to fetch client metadata documents (how Claude identifies itself) safely.
+  // global_fetch_strictly_public: needed to fetch client metadata documents (how some agents identify themselves) safely.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
   // Sign-ins and tokens (hashed, props encrypted). Wrangler creates the namespace on the first deploy.

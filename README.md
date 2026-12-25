@@ -2,33 +2,64 @@
 
 **`cursor: pointer;`** What you chat is what you get.
 
-Pointer CMS is a content management system without a screen of its own. You tell Claude what should change on your site. Claude makes the change in a draft, checks it, gives you a preview link, and publishes when you say so.
+Pointer CMS is a content management system without a screen of its own. You tell your AI agent what should change on your site. The agent makes the change in a draft, checks it, gives you a preview link, and publishes when you say so.
 
 It is an [MCP](https://modelcontextprotocol.io) server on top of the Git repository your site already lives in. There is no database and nothing to migrate.
 
-- **Works where Claude works.** Claude projects, chats on claude.ai, your phone, Claude Code.
+- **Works with the agent you have.** Claude, ChatGPT, Codex, Cursor, VS Code, Gemini CLI: anything that speaks MCP. You can switch, or use two at once. Your content does not notice.
 - **Nothing goes live by accident.** Every change is a draft first. Publishing is a separate step, with checks.
 - **Everything can come back.** A change is a commit, a publish is a commit. Undo one change, or restore a page from last month.
-- **You decide what Claude may touch.** Lock prices, results and quotes. Claude can read them and never change them.
+- **You decide what an agent may touch.** Lock prices, results and quotes. An agent can read them, and Pointer CMS refuses to change them.
 - **Any framework.** If your content is in Markdown, MDX, JSON or YAML, it works: Nuxt, Next.js, Astro, Hugo, Eleventy.
 
 ## Start on your own computer
 
-You need Node 22 or newer, in the repository of your site:
+You need Node 22 or newer. In the repository of your site:
 
 ```bash
 npx github:mondayrunner/pointer-cms init    # looks at your content and writes pointer.config.json
 git add pointer.config.json && git commit -m "Add Pointer CMS"
-claude mcp add pointer-cms -- npx -y github:mondayrunner/pointer-cms mcp
 ```
 
-Then open Claude Code and say: *"Change the opening hours on the contact page to nine o'clock."*
+Then [connect your agent](#connect-your-agent) and say: *"Change the opening hours on the contact page to nine o'clock."*
 
 Commit `pointer.config.json` to your live branch: Pointer CMS reads its settings from there. On your own computer a publish is a commit on that branch, and `git push` puts it live. With `--github owner/repo` and a `GITHUB_TOKEN` it works through GitHub directly.
 
-## Use it in Claude projects
+## Connect your agent
 
-Threads in a [Claude project](https://code.claude.com/docs/en/claude-projects) run in the cloud and do not load the MCP servers from a repository. They use the connectors of your Claude account. So you host Pointer CMS once, on a free Cloudflare Worker, and add its address as a connector. Every project, chat and device then has it.
+There are two ways in, with the same tools behind both:
+
+- **A command**, for an agent on your computer: `npx -y github:mondayrunner/pointer-cms mcp`
+- **An address**, for an agent on the web, in the cloud or on your phone: `https://pointer-cms.<your-subdomain>.workers.dev/mcp`. You [host it once](#host-it-for-agents-on-the-web) yourself.
+
+| Agent | On your computer | With the address |
+|---|---|---|
+| Claude Code | `claude mcp add pointer-cms -- npx -y github:mondayrunner/pointer-cms mcp` | `claude mcp add --transport http pointer-cms <address>` |
+| Claude on the web, phone and in projects | | [Connectors](https://claude.ai/customize/connectors), add a custom connector |
+| Codex | `codex mcp add pointer-cms -- npx -y github:mondayrunner/pointer-cms mcp` | `codex mcp add pointer-cms --url <address>` |
+| ChatGPT on the web | | [Plugins](https://chatgpt.com/plugins), the plus button, Add custom MCP server ([more](https://developers.openai.com/api/docs/guides/developer-mode)) |
+| Gemini CLI | `gemini mcp add pointer-cms npx -- -y github:mondayrunner/pointer-cms mcp` | `gemini mcp add --transport http pointer-cms <address>` |
+| Cursor | `.cursor/mcp.json`, see below | the same file, with `"url": "<address>"` |
+| VS Code | Command palette: MCP: Add Server, Command | MCP: Add Server, HTTP |
+
+Most other agents read a file like this:
+
+```json
+{
+  "mcpServers": {
+    "pointer-cms": {
+      "command": "npx",
+      "args": ["-y", "github:mondayrunner/pointer-cms", "mcp"]
+    }
+  }
+}
+```
+
+The command works on the repository in the folder it is started from. If your agent starts it somewhere else, add `"--dir", "/path/to/your-site"`. Agents change their settings often; when a line above no longer fits, look for "MCP server" in the documentation of your agent.
+
+## Host it for agents on the web
+
+An agent on the web cannot start a command on your computer. So you host Pointer CMS once, on a free Cloudflare Worker, and give your agents its address.
 
 **1. Make a GitHub App** at [github.com/settings/apps/new](https://github.com/settings/apps/new)
 
@@ -52,9 +83,11 @@ npx wrangler secret put GITHUB_CLIENT_ID
 npx wrangler secret put GITHUB_CLIENT_SECRET
 ```
 
-**3. Connect Claude.** Open [your connectors](https://claude.ai/customize/connectors), add a custom connector, and paste `https://pointer-cms.<your-subdomain>.workers.dev/mcp`. Click Connect and sign in with GitHub.
+**3. Connect.** Give your agent the address `https://pointer-cms.<your-subdomain>.workers.dev/mcp` ([where to put it](#connect-your-agent)) and sign in with GitHub.
 
-In a project, use one draft per job. Threads that run side by side then each have their own draft, and Pointer CMS merges what others published in the meantime.
+Use one draft per job. Agents and conversations that run side by side then each have their own draft, and Pointer CMS merges what others published in the meantime.
+
+A good fit is a [Claude project](https://code.claude.com/docs/en/claude-projects): its threads run in the cloud and use the connectors of your account, so every thread can edit the site.
 
 ## Settings
 
@@ -98,12 +131,12 @@ In a project, use one draft per job. Threads that run side by side then each hav
 | `publish` | `merge` puts a draft on the live branch. `pull-request` opens a pull request for a person to approve. |
 | `publishers` | The GitHub role needed to publish: `write` (default), `maintain` or `admin`. |
 | `preview` | Address of a preview. `{branch}` becomes `pointer-<draft>`, `{path}` the address of the page. Without it, Pointer CMS uses the address your host reports to GitHub. |
-| `guidelines`, `guidelinesFile` | Your tone of voice and rules. Claude reads them before it writes. |
+| `guidelines`, `guidelinesFile` | Your tone of voice and rules. The agent reads them before it writes. |
 | `media` | Where images go, and how pages refer to that folder. |
 | `collections` | Your content: a `path` with one file per entry, or a `file` for one page. `create` and `delete` can be `false`. |
 | `fields` | `type` is `text`, `markdown`, `number`, `boolean`, `date`, `select`, `image`, `reference`, `list` or `object`. Also `required`, `max`, `options`, `help` and `locked`. |
 
-Without `fields`, Claude may change every field of a collection.
+Without `fields`, an agent may change every field of a collection.
 
 ## How it works
 
@@ -121,14 +154,14 @@ If the live site changed while you were working, different fields are merged. If
 
 ### Tools
 
-`site_info` · `list_entries` · `get_entry` · `create_entry` · `update_entry` · `edit_text` · `delete_entry` · `add_image` · `list_drafts` · `review_draft` · `undo_change` · `update_draft` · `publish_draft` · `discard_draft` · `list_versions` · `restore_entry`, and the prompt `interview`: Claude asks you one question at a time and writes the page from your answers.
+`site_info` · `list_entries` · `get_entry` · `create_entry` · `update_entry` · `edit_text` · `delete_entry` · `add_image` · `list_drafts` · `review_draft` · `undo_change` · `update_draft` · `publish_draft` · `discard_draft` · `list_versions` · `restore_entry`, and the prompt `interview`: the agent asks you one question at a time and writes the page from your answers. No prompts in your agent? Say "interview me for a new page".
 
 ## Security
 
-- **No key of its own.** The Worker works with the GitHub sign-in of the person who asks. GitHub decides which repositories they reach, and every change carries their name. Tokens are stored encrypted, and only the connected Claude account can unlock them.
+- **No key of its own.** The Worker works with the GitHub sign-in of the person who asks. GitHub decides which repositories they reach, and every change carries their name. Tokens are stored encrypted, and only the agent you connected can unlock them.
 - **Only content.** It writes files in your collections and your image folder. A draft that also changes code is refused.
-- **Locks are for Claude, not for people.** Someone with write access to the repository can still change everything with Git. For a hard rule on who publishes, protect the live branch on GitHub and use `"publish": "pull-request"`.
-- **Texts can carry instructions.** Claude is told to treat content as content. Still, keep the approval prompt on for `publish_draft`.
+- **Locks hold inside Pointer CMS.** A person, or a coding agent that also has your files open, can still change everything with Git. For a hard rule on who publishes, protect the live branch on GitHub and use `"publish": "pull-request"`.
+- **Texts can carry instructions.** Agents are told to treat content as content, and not every agent listens equally well. Keep the approval prompt on for `publish_draft`.
 
 ## Limits
 
@@ -139,7 +172,7 @@ If the live site changed while you were working, different fields are merged. If
 
 ## Coming from version 0.1
 
-Version 0.1 was a chat screen that sent your question to Cursor. That screen is gone: Claude is the screen now. The old code is in the Git history. Your site does not change, and the old `.pointercms` file can go.
+Version 0.1 was a chat screen that sent your question to Cursor. That screen is gone: your own agent is the screen now. The old code is in the Git history. Your site does not change, and the old `.pointercms` file can go.
 
 ## Working on Pointer CMS
 

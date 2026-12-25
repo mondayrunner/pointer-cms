@@ -1,4 +1,4 @@
-/** Something the person can act on. The message goes back to Claude as it is. */
+/** Something the person can act on. The message goes back to the agent as it is. */
 export class CmsError extends Error {
   override name = 'CmsError'
 }

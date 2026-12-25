@@ -11,15 +11,21 @@ const STATUS: Record<string, FileChange['status']> = { A: 'added', D: 'removed' 
 
 export class GitSource implements Source {
   readonly name: string
-  private root: string
+  private found?: string
 
-  constructor(dir: string) {
+  constructor(private dir: string) {
+    this.name = dir
+  }
+
+  // Looked up on first use: some agents start every server in a folder of their own, and a server that stops there tells
+  // the person nothing.
+  private get root(): string {
+    if (this.found) return this.found
     try {
-      this.root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+      return (this.found = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: this.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim())
     } catch {
-      throw new CmsError(`${dir} is not inside a Git repository.`)
+      throw new CmsError(`${this.dir} is not inside a Git repository. Start Pointer CMS in the folder of your site, or add "--dir /path/to/your-site" to its command.`)
     }
-    this.name = this.root
   }
 
   private raw(args: string[], opts: { input?: string | Uint8Array; env?: Record<string, string> } = {}): Buffer {
@@ -37,7 +43,8 @@ export class GitSource implements Source {
   private attempt(args: string[]) {
     try {
       return this.git(args)
-    } catch {
+    } catch (e) {
+      if (e instanceof CmsError) throw e
       return null
     }
   }

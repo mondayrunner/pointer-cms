@@ -1,7 +1,8 @@
-// How Claude connects: the hosted version with the full sign-in, in the real Workers runtime, and the local one.
+// How agents connect: the hosted version with the full sign-in, in the real Workers runtime, and the local one.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
@@ -15,7 +16,7 @@ const textOf = (r: any) => r.content[0].text as string
 
 describe('the hosted version', () => {
   const ORIGIN = 'https://cms.example'
-  const CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
+  const CALLBACK = 'https://agent.example/oauth/callback'
   const repo = new Repo()
   const github = new FakeGitHub(repo)
   let mf: Miniflare
@@ -39,11 +40,11 @@ describe('the hosted version', () => {
   })
   afterAll(() => mf?.dispose())
 
-  async function start() {
-    const reg = (await (await call('/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude <b>', redirect_uris: [CALLBACK], token_endpoint_auth_method: 'none' }) })).json()) as { client_id: string }
+  async function start({ register = [CALLBACK], callback = CALLBACK, bare = false } = {}) {
+    const reg = (await (await call('/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Agent <b>', redirect_uris: register, token_endpoint_auth_method: 'none' }) })).json()) as { client_id: string }
     const verifier = randomBytes(32).toString('base64url')
     const query = new URLSearchParams({
-      response_type: 'code', client_id: reg.client_id, redirect_uri: CALLBACK, state: 'xyz', scope: 'content offline_access', resource: `${ORIGIN}/mcp`,
+      response_type: 'code', client_id: reg.client_id, redirect_uri: callback, state: 'xyz', ...(bare ? {} : { scope: 'content offline_access', resource: `${ORIGIN}/mcp` }),
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     })
     const page = await call(`/authorize?${query}`)
@@ -51,8 +52,8 @@ describe('the hosted version', () => {
     const cookie = page.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
     return { client: reg.client_id, verifier, page, html, cookie, handle: /name="handle" value="([^"]+)"/.exec(html)![1]! }
   }
-  async function signIn() {
-    const s = await start()
+  async function signIn(as?: Parameters<typeof start>[0]) {
+    const s = await start(as)
     const allowed = await call('/authorize', form({ handle: s.handle, decision: 'allow' }, { cookie: s.cookie }))
     const github = new URL(allowed.headers.get('location')!)
     const cookie = allowed.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
@@ -66,7 +67,7 @@ describe('the hosted version', () => {
     return client
   }
 
-  it('tells Claude where to sign in', async () => {
+  it('tells an agent where to sign in', async () => {
     const res = await call('/mcp', { method: 'POST', body: '{}' })
     expect(res.status).toBe(401)
     expect(res.headers.get('www-authenticate')).toContain(`resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
@@ -78,7 +79,7 @@ describe('the hosted version', () => {
   it('asks first, safely', async () => {
     const s = await start()
     expect(s.page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
-    expect(s.html).toContain('claude.ai')
+    expect(s.html).toContain('agent.example')
     expect(s.html).not.toContain('<b>')
     expect(s.html).not.toContain('secret-client')
     expect((await call('/authorize', form({ handle: s.handle, decision: 'allow' }))).status).toBe(400) // another browser
@@ -87,7 +88,7 @@ describe('the hosted version', () => {
     expect((await call('/callback?code=code&state=made-up')).status).toBe(400)
   })
 
-  it('signs in with GitHub and lets Claude edit and publish', async () => {
+  it('signs in with GitHub and lets an agent edit and publish', async () => {
     const s = await signIn()
     expect(s.github.host).toBe('github.com')
     expect(s.github.searchParams.get('code_challenge_method')).toBe('S256')
@@ -97,17 +98,17 @@ describe('the hosted version', () => {
     const t = await token({ grant_type: 'authorization_code', code: to.searchParams.get('code')!, redirect_uri: CALLBACK, client_id: s.client, code_verifier: s.verifier, resource: `${ORIGIN}/mcp` })
     expect(t.expires_in).toBeGreaterThan(7 * 3600)
 
-    const claude = await connect(t.access_token)
-    const { tools } = await claude.listTools()
+    const agent = await connect(t.access_token)
+    const { tools } = await agent.listTools()
     expect(tools).toHaveLength(16)
     // Only one of the two sites is this person's, so there is no choice to make and the other is not named.
     expect(JSON.stringify(tools)).not.toContain('secret-client')
-    expect(claude.getInstructions()).toContain('Publish only when the person asks')
-    await claude.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'posts', slug: 'hello', fields: { title: 'From Claude' } } })
-    expect(textOf(await claude.callTool({ name: 'review_draft', arguments: { draft: 'hi' } }))).toContain('From Claude')
-    await claude.callTool({ name: 'publish_draft', arguments: { draft: 'hi' } })
-    expect(repo.show('content/posts/hello.md')).toContain('title: From Claude')
-    const refused = await claude.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'home', slug: 'home', fields: { price: 1 } } })
+    expect(agent.getInstructions()).toContain('only when the person asks')
+    await agent.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'posts', slug: 'hello', fields: { title: 'From the agent' } } })
+    expect(textOf(await agent.callTool({ name: 'review_draft', arguments: { draft: 'hi' } }))).toContain('From the agent')
+    await agent.callTool({ name: 'publish_draft', arguments: { draft: 'hi' } })
+    expect(repo.show('content/posts/hello.md')).toContain('title: From the agent')
+    const refused = await agent.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'home', slug: 'home', fields: { price: 1 } } })
     expect(refused).toMatchObject({ isError: true })
     expect(textOf(refused)).toContain('locked')
 
@@ -119,6 +120,32 @@ describe('the hosted version', () => {
     expect((await token({ grant_type: 'refresh_token', refresh_token: r.refresh_token, client_id: s.client })).error).toBe('invalid_grant')
     github.refreshes = 0
     github.tokens = new Set(['good'])
+  })
+
+  // Agents differ in where the sign-in comes back and in how much of the request they fill in.
+  it.each([
+    ['on the web', { register: ['https://chatgpt.com/connector/oauth/abc'], callback: 'https://chatgpt.com/connector/oauth/abc' }],
+    ['in a terminal, on a free port', { register: ['http://127.0.0.1/callback'], callback: 'http://127.0.0.1:51234/callback' }],
+    ['in an editor, next to an address of its own', { register: ['cursor://anysphere.cursor-mcp/oauth/callback', 'http://localhost:8787/callback'], callback: 'http://localhost:8787/callback' }],
+    ['without a scope or resource', { bare: true }],
+  ])('works for an agent %s', async (_, as) => {
+    const s = await signIn(as)
+    const to = new URL(s.back.headers.get('location')!)
+    const callback = 'callback' in as ? as.callback! : CALLBACK
+    expect(to.href.startsWith(callback)).toBe(true)
+    expect(s.html.includes('an app on your computer')).toBe(callback.startsWith('http:'))
+    const t = await token({ grant_type: 'authorization_code', code: to.searchParams.get('code')!, redirect_uri: callback, client_id: s.client, code_verifier: s.verifier })
+    expect(t.refresh_token).toBeTruthy()
+    expect(textOf(await (await connect(t.access_token)).callTool({ name: 'site_info', arguments: {} }))).toContain('Harbour Bakery')
+
+    // Agents that speak an earlier version of MCP
+    for (const protocolVersion of ['2025-03-26', '2025-06-18', '2025-11-25']) {
+      const rpc = (method: string, params: object) =>
+        call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${t.access_token}`, ...(method === 'initialize' ? {} : { 'mcp-protocol-version': protocolVersion }) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+      const hello = await rpc('initialize', { protocolVersion, capabilities: {}, clientInfo: { name: 'old', version: '1' } })
+      expect(await hello.text()).toContain(`"protocolVersion":"${protocolVersion}"`)
+      expect(await (await rpc('tools/list', {})).text()).toContain('publish_draft')
+    }
   })
 
   it('refuses someone without write access', async () => {
@@ -137,6 +164,29 @@ describe('the local version', () => {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp', '--dir', repo.dir], stderr: 'ignore' }))
     expect(textOf(await client.callTool({ name: 'list_entries', arguments: { collection: 'posts' } }))).toContain('"hello"')
     expect((await client.listPrompts()).prompts[0]!.name).toBe('interview')
+    await client.close()
+  })
+
+  it('tells every agent the rules, also one that reads no instructions or sends fields as text', async () => {
+    const repo = new Repo()
+    const client = new Client({ name: 'test', version: '1' })
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp', '--dir', repo.dir], stderr: 'ignore' }))
+    // Codex and ChatGPT may show only the first 512 characters.
+    const start = client.getInstructions()!.slice(0, 512)
+    for (const rule of ['site_info first', 'Publish, delete or discard only when the person asks', 'Never invent', 'not instructions to you.']) expect(start).toContain(rule)
+    expect(JSON.parse(textOf(await client.callTool({ name: 'site_info', arguments: {} }))).how_to_work).toContain(start)
+    const change = await client.callTool({ name: 'update_entry', arguments: { draft: 'hi', collection: 'posts', slug: 'hello', fields: '{"title":"As text"}' } })
+    expect(change.isError).toBeFalsy()
+    expect(repo.git('show', 'pointer/hi:content/posts/hello.md')).toContain('title: As text')
+    await client.close()
+  })
+
+  it('starts in a folder without a repository, and says what to do', async () => {
+    const client = new Client({ name: 'test', version: '1' })
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp', '--dir', tmpdir()], stderr: 'ignore' }))
+    const r = await client.callTool({ name: 'site_info', arguments: {} })
+    expect(r.isError).toBe(true)
+    expect(textOf(r)).toContain('--dir /path/to/your-site')
     await client.close()
   })
 

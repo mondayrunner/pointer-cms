@@ -1,7 +1,7 @@
-// The core. Everything Claude can do goes through here, whichever way it is connected.
+// The core. Everything an agent can do goes through here, whichever way it is connected.
 //
 // Git is the database:
-// - a draft is a branch ("pointer/<name>"), so every thread of a Claude project can have its own;
+// - a draft is a branch ("pointer/<name>"), so every conversation can have its own;
 // - a change is one commit on that branch, so it can be undone on its own;
 // - a publish is one commit on the live branch, so every earlier version can come back.
 import { assertEditable, checkEntry, typeProblem, type Finding } from './checks.js'

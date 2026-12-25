@@ -11,7 +11,7 @@ import { GitHubSource } from './source/github.js'
 
 const HELP = `cursor: pointer;
 
-Pointer CMS lets Claude edit, check, preview and publish the content in your Git repository.
+Pointer CMS lets your AI agent edit, check, preview and publish the content in your Git repository.
 
   pointer-cms init     Look at the content in this repository and write ${CONFIG_FILE}
   pointer-cms check    Check all content on the live branch (exit code 1 if something blocks)
@@ -21,8 +21,9 @@ Options for check and mcp:
   --dir <path>              Another folder than this one
   --github <owner/repo>     Work through the GitHub API, with the token in GITHUB_TOKEN
 
-Add it to Claude Code:  claude mcp add pointer-cms -- npx -y github:mondayrunner/pointer-cms mcp
-In claude.ai and Claude projects you connect the hosted version: see the README.`
+It works with every agent that speaks MCP. Start the server with this command:
+  npx -y github:mondayrunner/pointer-cms mcp
+Agents on the web connect to the hosted version. The README has the setting for each agent.`
 
 async function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { dir: { type: 'string' }, github: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
@@ -45,7 +46,7 @@ async function main() {
     console.log(r.collections.length ? `Collections: ${r.collections.join(', ')}` : `I found no content folders. Add your collections to ${CONFIG_FILE} by hand.`)
     if (r.locked.length) console.log(`Locked, so only a person changes them: ${r.locked.join(', ')}`)
     if (r.skipped.length) console.log(`Skipped, could not be read: ${r.skipped.join(', ')}`)
-    console.log(`Read it through, commit it to your live branch, and connect Claude.`)
+    console.log(`Read it through, commit it to your live branch, and connect your agent.`)
   } else if (command === 'check') {
     const found = await new Cms(source()).checkAll()
     for (const f of found) console.log(`${f.level === 'block' ? 'BLOCK  ' : 'warning'}  ${f.entry}  "${f.field}" ${f.message}`)

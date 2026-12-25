@@ -1,7 +1,7 @@
 {
   "name": "pointer-cms",
   "version": "1.0.0",
-  "description": "A Git-based CMS that you talk to. An MCP server that lets Claude edit, check, preview and publish the content in your repository.",
+  "description": "A Git-based CMS that you talk to. An MCP server that lets any AI agent edit, check, preview and publish the content in your repository.",
   "license": "MIT",
   "type": "module",
   "bin": { "pointer-cms": "dist/cli.js" },
@@ -32,7 +32,7 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
   },
-  "keywords": ["cms", "mcp", "claude", "git", "content-management", "headless-cms", "cloudflare-workers"],
+  "keywords": ["cms", "mcp", "ai-agents", "git", "content-management", "headless-cms", "cloudflare-workers"],
   "repository": { "type": "git", "url": "git+https://github.com/mondayrunner/pointer-cms.git" },
   "homepage": "https://pointercms.com",
   "author": "Sitelane",

@@ -13,12 +13,12 @@ const relativePath = z
 const field = z.strictObject({
   type: z.enum(['text', 'markdown', 'number', 'boolean', 'date', 'select', 'image', 'reference', 'list', 'object']).default('text'),
   label: z.string().optional(),
-  help: z.string().optional().describe('What belongs in this field. Claude reads it.'),
+  help: z.string().optional().describe('What belongs in this field. The agent reads it.'),
   required: z.boolean().default(false),
   max: z.number().int().positive().optional().describe('Most characters (text) or items (list). Longer gives a warning.'),
   options: z.array(z.string()).optional().describe('Allowed values of a select'),
   collection: z.string().optional().describe('The collection a reference points to'),
-  locked: z.boolean().default(false).describe('Claude can read it but never change it: prices, results, quotes, legal text'),
+  locked: z.boolean().default(false).describe('An agent can read it but never change it: prices, results, quotes, legal text'),
 })
 
 const collection = z
@@ -44,7 +44,7 @@ const config = z
     publish: z.enum(['merge', 'pull-request']).default('merge'),
     publishers: z.enum(['write', 'maintain', 'admin']).default('write').describe('GitHub role needed to publish'),
     preview: z.string().optional().describe('Preview address, e.g. "https://{branch}.my-site.pages.dev{path}"'),
-    guidelines: z.string().optional().describe('Tone of voice and rules. Claude reads them before it writes.'),
+    guidelines: z.string().optional().describe('Tone of voice and rules. The agent reads them before it writes.'),
     guidelinesFile: relativePath.optional().describe('The same, from a file in the repository'),
     media: z
       .strictObject({

@@ -1,5 +1,5 @@
-// The hosted version: one address (/mcp) that you add to Claude as a custom connector. It works in claude.ai, in
-// Claude projects, on your phone and in Claude Code.
+// The hosted version: one address (/mcp) for every agent that speaks MCP over HTTP, also agents that run in the
+// cloud or on a phone.
 //
 // People sign in with GitHub. The Worker keeps no GitHub key of its own: every request uses the token of the person who
 // asked, so GitHub decides which repositories they reach, and every change carries their name.
@@ -139,15 +139,15 @@ const site = {
       if (pathname === '/authorize' && request.method === 'POST') return await answerConsent(request, env)
       if (pathname === '/callback' && request.method === 'GET') return await finish(request, env)
     } catch (e) {
-      if (e instanceof AuthorizationError || e instanceof OAuthError) return html(messagePage('That did not work', 'This sign-in expired or was opened in another browser. Go back to Claude and click Connect again.'), 400)
+      if (e instanceof AuthorizationError || e instanceof OAuthError) return html(messagePage('That did not work', 'This sign-in expired or was opened in another browser. Go back to your agent and connect again.'), 400)
       console.error('[pointer-cms]', e)
-      return html(messagePage('That did not work', 'Something went wrong while signing in. Go back to Claude and click Connect again.'), 500)
+      return html(messagePage('That did not work', 'Something went wrong while signing in. Go back to your agent and connect again.'), 500)
     }
     return html(messagePage('Not found', 'There is no page here.'), 404)
   },
 }
 
-// ------------------------------------------------------------------ OAuth for Claude
+// ------------------------------------------------------------------ OAuth for the agents
 
 function provider(origin: string) {
   return new OAuthProvider<Env>({

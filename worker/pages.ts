@@ -45,11 +45,11 @@ export const messagePage = (title: string, text: string) => page(title, `<h1>${e
 
 export const homePage = (address: string, ready: boolean) =>
   page(
-    'Connect Claude',
+    'Connect your agent',
     ready
-      ? `<h1>Connect Claude to your site</h1>
-<p>In Claude, open <a href="https://claude.ai/customize/connectors">your connectors</a>, add a custom connector and paste this address:</p>
+      ? `<h1>Connect your agent to your site</h1>
+<p>Add this address to your agent as an MCP server. Some agents call it a connector or a plugin.</p>
 <p><code>${esc(address)}</code></p>
-<p>Click Connect and sign in with GitHub. After that it works in chats, in projects and in Claude Code.</p>`
+<p>Then sign in with GitHub. The <a href="https://github.com/mondayrunner/pointer-cms#connect-your-agent">README</a> has the steps for each agent.</p>`
       : `<h1>Almost there</h1><p>This server still needs its settings: <code>GITHUB_REPOS</code>, <code>GITHUB_CLIENT_ID</code> and <code>GITHUB_CLIENT_SECRET</code>. The README explains each one.</p>`,
   )
