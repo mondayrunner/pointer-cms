@@ -118,7 +118,13 @@ A good fit is a [Claude project](https://code.claude.com/docs/en/claude-projects
       "url": "/",
       "fields": {
         "hero": { "type": "object" },
-        "prices": { "type": "list", "locked": true }
+        "prices": {
+          "type": "list",
+          "fields": {
+            "name": { "required": true },
+            "amount": { "type": "number", "required": true, "locked": true }
+          }
+        }
       }
     }
   }
@@ -134,9 +140,11 @@ A good fit is a [Claude project](https://code.claude.com/docs/en/claude-projects
 | `guidelines`, `guidelinesFile` | Your tone of voice and rules. The agent reads them before it writes. |
 | `media` | Where images go, and how pages refer to that folder. |
 | `collections` | Your content: a `path` with one file per entry, or a `file` for one page. `create` and `delete` can be `false`. |
-| `fields` | `type` is `text`, `markdown`, `number`, `boolean`, `date`, `select`, `image`, `reference`, `list` or `object`. Also `required`, `max`, `options`, `help` and `locked`. |
+| `fields` | `type` is `text`, `markdown`, `number`, `boolean`, `date`, `select`, `image`, `reference`, `list` or `object`. Also `required`, `max`, `options`, `help` and `locked`. A `list` can have `fields` of its own: what every item has. |
 
 Without `fields`, an agent may change every field of a collection.
+
+In the example an agent can rename a product, but not change an amount. It can add a product at the end; publishing then waits until a person fills in the amount, because that field is required and locked.
 
 ## How it works
 
@@ -170,7 +178,7 @@ If the live site changed while you were working, different fields are merged. If
 - Everyone who edits needs a GitHub account with write access.
 - No visual editor. You see the page in the preview.
 - TOML frontmatter (`+++`) is not supported.
-- One field of a list item cannot be locked on its own. Lock the list.
+- In a list with a locked field, an agent cannot move or remove items that have a value there. A person does that.
 
 ## Coming from version 0.1
 

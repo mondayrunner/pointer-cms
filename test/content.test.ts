@@ -41,8 +41,26 @@ describe('settings', () => {
     expect(() => parseConfig(col({}))).toThrow(/either "path"/)
     expect(() => parseConfig(col({ path: 'x', fields: { t: { type: 'select' } } }))).toThrow(/options/)
     expect(() => parseConfig(col({ path: 'x', feilds: {} }))).toThrow(/feilds/)
+    expect(() => parseConfig(col({ path: 'x', fields: { g: { type: 'object', fields: {} } } }))).toThrow(/only a list has "fields"/)
+    expect(() => parseConfig(col({ path: 'x', fields: { l: { type: 'list', fields: { s: { type: 'select' } } } } }))).toThrow(/collections\.a\.fields\.l\.fields\.s: a select needs/)
     expect(() => parseConfig(JSON.stringify({ branch: '--output=x', collections: {} }))).toThrow(/branch/)
   })
+})
+
+it('checks the fields of every item in a list, also a list in a list', async () => {
+  const config = parseConfig(
+    JSON.stringify({ collections: { people: { path: 'p' }, a: { file: 'a.json', fields: { menu: { type: 'list', fields: { name: { required: true, max: 5 }, by: { type: 'reference', collection: 'people' }, sizes: { type: 'list', fields: { price: { type: 'number', required: true } } } } } } } } }),
+  )
+  const menu = [{ name: 'Rye', by: 'sam', sizes: [{ price: 4 }] }, { name: '', sizes: [{ price: 'four' }, {}] }, { name: 'Sourdough', by: 'nobody' }, 'Bun']
+  const found = await checkEntry(config.collections.a!, 'json', { menu }, { config, live: { menu }, exists: async () => true, entryExists: async (_c, slug) => slug === 'sam' })
+  expect(found.map((f) => `${f.level} ${f.field} ${f.message}`)).toEqual([
+    'block menu.1.name is required and still empty',
+    'block menu.1.sizes.0.price must be a number, not a string',
+    'block menu.1.sizes.1.price is required and still empty',
+    'warning menu.2.name has 9 characters, the advice is at most 5',
+    'block menu.2.by points to "nobody", which does not exist in people',
+    'block menu.3 must be a group of fields, not a string',
+  ])
 })
 
 it('does not let an old problem block a new edit', async () => {

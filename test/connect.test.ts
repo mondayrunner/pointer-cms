@@ -193,15 +193,17 @@ describe('the local version', () => {
   })
 
   it('sets itself up from the content that is there, and checks it', () => {
-    const repo = new Repo({}, { ...FILES, 'README.md': '# x', 'content/pages/about.md': '---\ntitle: About\n---\nUs' })
+    const repo = new Repo({}, { ...FILES, 'README.md': '# x', 'content/pages/about.md': '---\ntitle: About\n---\nUs', 'content/menu.json': '{"items":[{"name":"Rye","price":4},{"name":"Bun","price":1,"body":"x"}]}' })
     repo.git('rm', '-q', 'pointer.config.json')
     const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: repo.dir, encoding: 'utf8' })
     const made = run('init')
     expect(made.stderr).toBe('')
     const config = JSON.parse(readFileSync(join(repo.dir, 'pointer.config.json'), 'utf8'))
-    expect(Object.keys(config.collections).sort()).toEqual(['about', 'home', 'posts', 'sam'])
+    expect(Object.keys(config.collections).sort()).toEqual(['about', 'home', 'menu', 'posts', 'sam'])
     expect(config.collections.posts).toMatchObject({ path: 'content/posts', fields: { title: { required: true }, date: { type: 'date' } } })
     expect(config.collections.home.fields.price).toEqual({ type: 'number', locked: true })
+    expect(config.collections.menu.fields.items).toEqual({ type: 'list', fields: { name: { required: true }, price: { type: 'number', required: true, locked: true }, body: {} } })
+    expect(made.stdout).toContain('menu.items.price')
     expect(run('init').stderr).toContain('already exists')
 
     config.branch = 'main'
