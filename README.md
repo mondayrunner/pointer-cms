@@ -1,151 +1,187 @@
 # Pointer CMS
 
-**`cursor: pointer;`**
+**`cursor: pointer;`** What you chat is what you get.
 
-> What You Chat Is What You Get (WYCIWYG)
+Pointer CMS is a content management system without a screen of its own. You tell your AI agent what should change on your site. The agent makes the change in a draft, checks it, gives you a preview link, and publishes when you say so.
 
-The AI-powered CMS that replaces editors with conversations. Describe your content changes in natural language — AI builds them in your codebase.
+It is an [MCP](https://modelcontextprotocol.io) server on top of the Git repository your site already lives in. There is no database and nothing to migrate.
 
-## Quick Start
+- **Works with the agent you have.** Claude, ChatGPT, Codex, Cursor, VS Code, Gemini CLI: anything that speaks MCP. You can switch, or use two at once. Your content does not notice.
+- **Nothing goes live by accident.** Every change is a draft first. Publishing is a separate step, with checks.
+- **Everything can come back.** A change is a commit, a publish is a commit. Undo one change, or restore a page from last month.
+- **You decide what an agent may touch.** Lock prices, results and quotes. An agent can read them, and Pointer CMS refuses to change them.
+- **Any framework.** If your content is in Markdown, MDX, JSON or YAML, it works: Nuxt, Next.js, Astro, Hugo, Eleventy.
 
-```bash
-npx pointer-cms
-```
+## Start on your own computer
 
-Opens the dashboard at `http://localhost:4321`. Sign in with GitHub, pick your repo, start chatting.
-
-## How It Works
-
-```
-You chat → AI builds → Preview → Approve → Live
-```
-
-1. **Chat** — Describe what content you want in natural language
-2. **Build** — Cursor Automations generates the code in your repo
-3. **Preview** — Cloudflare Pages creates a preview of the branch
-4. **Approve** — Review, approve, PR merges, production deploys
-
-## Architecture
-
-- **UI** — ChatGPT-style interface (Nuxt 4 + Tailwind CSS)
-- **Auth** — GitHub OAuth
-- **Database** — GitHub Issues (no actual database needed)
-- **AI** — Cursor Automations (you pick the model)
-- **Preview** — Cloudflare Pages (automatic per branch)
-- **Your project** — Any framework. Any language. Any stack.
-
-### Why GitHub Issues?
-
-- **Conversations** = Issues with `pointer-cms` label
-- **Messages** = Issue comments
-- **Status** = Issue labels (`cms:draft`, `cms:preview`, `cms:merged`)
-- **History** = Git history
-- **Backup** = It's Git
-
-## Setup
-
-### 1. GitHub OAuth App
-
-Create a GitHub App at [github.com/settings/apps](https://github.com/settings/apps):
-
-- **Homepage URL:** your domain (e.g. `https://yourdomain.com` or `http://localhost:4321` for local dev)
-- **Callback URL:** `<your domain>/api/auth/callback`
-- **Webhook URL:** `<your domain>/auth`
-
-Save the Client ID and Client Secret.
-
-### 2. Cursor Automation
-
-Pointer CMS uses [Cursor Automations](https://cursor.com/automations) to generate code. You need to set up an automation that receives webhook calls from Pointer CMS.
-
-1. Go to [cursor.com/automations](https://cursor.com/automations)
-2. Create a new automation for your project
-3. Click **"+ Add Trigger"** → select **Webhook**
-4. Select the **repository** this automation should work on
-5. Copy the **Auth Header** and **API URL** — you'll need these for your `.pointercms` config:
-   - API URL → `cursorWebhookUrl`
-   - Auth Header → `cursorWebhookKey`
-6. Under **Tools**, make sure the agent has **Git write** access so it can create branches and open pull requests
-7. Enable **"Use Configured Environment"** under Cloud Agent Environment
-8. Paste the following into the **Instructions** field:
-
-```
-You receive a payload from Pointer CMS with:
-- `action` — always "generate"
-- `repo` — the GitHub repository (owner/repo)
-- `issue_number` — the GitHub issue number (this is the conversation)
-- `prompt` — the user's content request in natural language
-- `branch` — the branch to work on (e.g. pointer-cms/issue-42)
-
-Your job:
-1. Read the prompt to understand the requested content change.
-2. Implement the change in this repository on the specified branch.
-3. If the request is ambiguous or blocked, stop and explain what is missing.
-
-Rules:
-- Prefer small, focused changes.
-- Respect the existing stack and conventions in this repo.
-- Do not make unrelated refactors.
-- Work on the branch specified in the payload.
-
-After coding:
-1. Verify the result as well as you reasonably can.
-2. Open a pull request:
-   - Use the prompt (or a summary of it) as PR title.
-   - Include a brief summary of changes in the PR body.
-3. Push to the branch so Cloudflare Pages can generate a preview.
-
-Important:
-- Always open a pull request — never push directly to main/master.
-- Do not claim work is done if it is not.
-```
-
-### 3. Configure Pointer CMS
+You need Node 22 or newer. In the repository of your site:
 
 ```bash
-# Create config file
-npx pointer-cms init
+npx github:mondayrunner/pointer-cms init    # looks at your content and writes pointer.config.json
+git add pointer.config.json && git commit -m "Add Pointer CMS"
 ```
 
-Configure your `.pointercms` file:
+Then [connect your agent](#connect-your-agent) and say: *"Change the opening hours on the contact page to nine o'clock."*
+
+Commit `pointer.config.json` to your live branch: Pointer CMS reads its settings from there. On your own computer a publish is a commit on that branch, and `git push` puts it live. With `--github owner/repo` and a `GITHUB_TOKEN` it works through GitHub directly.
+
+## Connect your agent
+
+There are two ways in, with the same tools behind both:
+
+- **A command**, for an agent on your computer: `npx -y github:mondayrunner/pointer-cms mcp`
+- **An address**, for an agent on the web, in the cloud or on your phone: `https://pointer-cms.<your-subdomain>.workers.dev/mcp`. You [host it once](#host-it-for-agents-on-the-web) yourself.
+
+| Agent | On your computer | With the address |
+|---|---|---|
+| Claude Code | `claude mcp add pointer-cms -- npx -y github:mondayrunner/pointer-cms mcp` | `claude mcp add --transport http pointer-cms <address>` |
+| Claude on the web, phone and in projects | | [Connectors](https://claude.ai/customize/connectors), add a custom connector |
+| Codex | `codex mcp add pointer-cms -- npx -y github:mondayrunner/pointer-cms mcp` | `codex mcp add pointer-cms --url <address>` |
+| ChatGPT on the web | | [Plugins](https://chatgpt.com/plugins), the plus button, Add custom MCP server ([more](https://developers.openai.com/api/docs/guides/developer-mode)) |
+| Gemini CLI | `gemini mcp add pointer-cms npx -- -y github:mondayrunner/pointer-cms mcp` | `gemini mcp add --transport http pointer-cms <address>` |
+| Cursor | `.cursor/mcp.json`, see below | the same file, with `"url": "<address>"` |
+| VS Code | Command palette: MCP: Add Server, Command | MCP: Add Server, HTTP |
+
+Most other agents read a file like this:
 
 ```json
 {
-  "githubClientId": "",
-  "githubClientSecret": "",
-  "cursorWebhookUrl": "",
-  "cursorWebhookKey": "",
-  "cloudflarePageProject": "",
-  "port": 4321
+  "mcpServers": {
+    "pointer-cms": {
+      "command": "npx",
+      "args": ["-y", "github:mondayrunner/pointer-cms", "mcp"]
+    }
+  }
 }
 ```
 
-Or use environment variables (Nuxt uses `NUXT_` prefix to map to runtime config):
+The command works on the repository in the folder it is started from. If your agent starts it somewhere else, add `"--dir", "/path/to/your-site"`. Agents change their settings often; when a line above no longer fits, look for "MCP server" in the documentation of your agent.
+
+## Host it for agents on the web
+
+An agent on the web cannot start a command on your computer. So you host Pointer CMS once, on a free Cloudflare Worker, and give your agents its address.
+
+**1. Make a GitHub App** at [github.com/settings/apps/new](https://github.com/settings/apps/new)
+
+| Setting | Value |
+|---|---|
+| Homepage URL | `https://pointer-cms.<your-subdomain>.workers.dev` |
+| Callback URL | the same address with `/callback` |
+| Expire user authorization tokens | on |
+| Webhook, Active | off |
+| Repository permissions | Contents: read and write. Pull requests: read and write. Deployments: read |
+
+Generate a client secret, and install the app on the repositories of your sites only.
+
+**2. Deploy the Worker**
 
 ```bash
-NUXT_GITHUB_CLIENT_ID=xxx
-NUXT_GITHUB_CLIENT_SECRET=xxx
-NUXT_PUBLIC_GITHUB_CLIENT_ID=xxx
-NUXT_CURSOR_WEBHOOK_URL=xxx
-NUXT_CURSOR_WEBHOOK_KEY=xxx
+git clone https://github.com/mondayrunner/pointer-cms && cd pointer-cms && npm install
+# in wrangler.jsonc: "GITHUB_REPOS": "you/your-site"   (comma-separated for more sites)
+npx wrangler deploy
+npx wrangler secret put GITHUB_CLIENT_ID
+npx wrangler secret put GITHUB_CLIENT_SECRET
 ```
 
-For Cloudflare Workers, set these as secrets via `wrangler secret put <NAME>`.
+**3. Connect.** Give your agent the address `https://pointer-cms.<your-subdomain>.workers.dev/mcp` ([where to put it](#connect-your-agent)) and sign in with GitHub.
 
-## CLI
+Use one draft per job. Agents and conversations that run side by side then each have their own draft, and Pointer CMS merges what others published in the meantime.
+
+A good fit is a [Claude project](https://code.claude.com/docs/en/claude-projects): its threads run in the cloud and use the connectors of your account, so every thread can edit the site.
+
+## Settings
+
+`pointer.config.json`, in the root of your site's repository:
+
+```json
+{
+  "name": "Harbour Bakery",
+  "url": "https://bakery.example",
+  "branch": "main",
+  "publish": "merge",
+  "preview": "https://{branch}.bakery.pages.dev{path}",
+  "guidelines": "Short sentences. We, not I. Never call bread artisanal.",
+  "media": { "path": "public/images", "url": "/images" },
+  "collections": {
+    "news": {
+      "path": "content/news",
+      "format": "md",
+      "url": "/news/{slug}",
+      "fields": {
+        "title": { "required": true, "max": 60 },
+        "date": { "type": "date", "required": true },
+        "cover": { "type": "image" }
+      }
+    },
+    "home": {
+      "file": "content/home.json",
+      "url": "/",
+      "fields": {
+        "hero": { "type": "object" },
+        "prices": { "type": "list", "locked": true }
+      }
+    }
+  }
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `branch` | The branch your live site is built from. Default `main`. Pointer CMS finds this file on `main` or `master`. |
+| `publish` | `merge` puts a draft on the live branch. `pull-request` opens a pull request for a person to approve. |
+| `publishers` | The GitHub role needed to publish: `write` (default), `maintain` or `admin`. |
+| `preview` | Address of a preview. `{branch}` becomes `pointer-<draft>`, `{path}` the address of the page. Without it, Pointer CMS uses the address your host reports to GitHub. |
+| `guidelines`, `guidelinesFile` | Your tone of voice and rules. The agent reads them before it writes. |
+| `media` | Where images go, and how pages refer to that folder. |
+| `collections` | Your content: a `path` with one file per entry, or a `file` for one page. `create` and `delete` can be `false`. |
+| `fields` | `type` is `text`, `markdown`, `number`, `boolean`, `date`, `select`, `image`, `reference`, `list` or `object`. Also `required`, `max`, `options`, `help` and `locked`. |
+
+Without `fields`, an agent may change every field of a collection.
+
+## How it works
+
+| In Pointer CMS | In Git |
+|---|---|
+| A draft | A branch, `pointer/<name>` |
+| A change | A commit on that branch |
+| A preview | The preview your host builds for that branch |
+| Publish | One commit on the live branch, or a pull request |
+| Undo, restore | A new commit with the earlier text |
+
+Before a publish it checks required fields, types, references, missing images, placeholders and scripts. Something that blocks stops the publish. Code is refused earlier, when the agent writes it, because your host already builds a draft for its preview. A warning is up to you. Run the same checks on all your content, for example in CI, with `pointer-cms check`.
+
+If the live site changed while you were working, different fields are merged. If the same field changed on both sides, Pointer CMS stops and shows both versions.
+
+### Tools
+
+`site_info` · `list_entries` · `get_entry` · `create_entry` · `update_entry` · `edit_text` · `delete_entry` · `add_image` · `list_drafts` · `review_draft` · `undo_change` · `update_draft` · `publish_draft` · `discard_draft` · `list_versions` · `restore_entry`, and the prompt `interview`: the agent asks you one question at a time and writes the page from your answers. No prompts in your agent? Say "interview me for a new page".
+
+## Security
+
+- **No key of its own.** The Worker works with the GitHub sign-in of the person who asks. GitHub decides which repositories they reach, and every change carries their name. Tokens are stored encrypted, and only the agent you connected can unlock them.
+- **Only content.** It writes files in your collections and your image folder. A draft that also changes code is refused.
+- **What you approve is what goes live.** Publishing needs the version from the review. If anything was added to the draft since, it is refused. Pointer CMS cannot see whether a person said yes: that is up to your agent. If it has to be a person, use `"publish": "pull-request"` and protect the live branch.
+- **No scripts.** New scripts, event handlers, embeds and, in MDX, expressions and imports are refused. What a developer put there stays. Files with the extension `.md` are treated as Markdown; if your site runs those as MDX, rename them to `.mdx`.
+- **Locks hold inside Pointer CMS.** A person, or a coding agent that also has your files open, can still change everything with Git.
+- **Texts can carry instructions.** Agents are told to treat content as content, and not every agent listens equally well. Keep the approval prompt on for `publish_draft`.
+
+## Limits
+
+- Everyone who edits needs a GitHub account with write access.
+- No visual editor. You see the page in the preview.
+- TOML frontmatter (`+++`) is not supported.
+- One field of a list item cannot be locked on its own. Lock the list.
+
+## Coming from version 0.1
+
+Version 0.1 was a chat screen that sent your question to Cursor. That screen is gone: your own agent is the screen now. The old code is in the Git history. Your site does not change, and the old `.pointercms` file can go.
+
+## Working on Pointer CMS
 
 ```bash
-npx pointer-cms          # Start dashboard
-npx pointer-cms dev      # Same as above
-npx pointer-cms init     # Create config file
-npx pointer-cms build    # Build for production
-npx pointer-cms deploy   # Deploy to Cloudflare Workers
+npm install
+npm test          # builds, then runs the workflow against real Git, a stand-in for GitHub, and the Workers runtime
+npm run typecheck
 ```
 
-## Framework Agnostic
-
-Works with any project: Next.js, Nuxt, Astro, Hugo, SvelteKit, plain HTML. The AI generates code in *your* project, in *your* framework, in *your* structure.
-
-## License
-
-MIT
+MIT, by [Sitelane](https://sitelane.nl).

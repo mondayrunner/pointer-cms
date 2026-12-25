@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pointer-cms",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // global_fetch_strictly_public: needed to fetch client metadata documents (how some agents identify themselves) safely.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+  // Sign-ins and tokens (hashed, props encrypted). Wrangler creates the namespace on the first deploy.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  "vars": {
+    // The sites this server may edit: "owner/repo", comma-separated for more than one.
+    "GITHUB_REPOS": ""
+  }
+  // Secrets, set with `wrangler secret put`: GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+}
