@@ -4,9 +4,9 @@
 // - a draft is a branch ("pointer/<name>"), so every conversation can have its own;
 // - a change is one commit on that branch, so it can be undone on its own;
 // - a publish is one commit on the live branch, so every earlier version can come back.
-import { assertEditable, checkEntry, codeMessage, typeProblem, type Finding } from './checks.js'
+import { assertEditable, checkEntry, codeMessage, lockedChanges, newItemFields, valueProblem, type Finding } from './checks.js'
 import { newCode } from './code.js'
-import { CONFIG_FILE, parseConfig, type Collection, type Config, type Format } from './config.js'
+import { CONFIG_FILE, parseConfig, type Collection, type Config, type Fields, type Format } from './config.js'
 import { BODY, changedFields, create, edit, formatOf, getPath, parse, same, type Data } from './content.js'
 import { CmsError, StaleError } from './errors.js'
 import { decodeImage, downloadImage, imageType } from './media.js'
@@ -51,6 +51,8 @@ function excerpt(live: unknown, draft: unknown) {
   const cut = (s: string) => (start > 80 ? '… ' : '') + s.slice(Math.max(0, start - 80), Math.min(s.length, s.length - end + 80)) + (end > 80 ? ' …' : '')
   return { live: cut(live), draft: cut(draft) }
 }
+/** The fields as an agent sees them: without the settings that are off. */
+const describeFields = (fields: Fields): object => Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, { ...f, required: f.required || undefined, locked: f.locked || undefined, fields: f.fields && describeFields(f.fields) }]))
 const title = (c: Commit) => c.message.split('\n')[0]!
 
 export class Cms {
@@ -113,7 +115,7 @@ export class Cms {
         address: c.url,
         can_create: !c.file && c.create,
         can_delete: !c.file && c.delete,
-        fields: Object.fromEntries(Object.entries(c.fields).map(([k, f]) => [k, { ...f, required: f.required || undefined, locked: f.locked || undefined }])),
+        fields: describeFields(c.fields),
       })),
       drafts: await this.drafts(),
     }
@@ -244,7 +246,7 @@ export class Cms {
       this.validate(c, name, format, fields)
       const path = `${c.path}/${slug}.${format}`
       const text = create(format, fields)
-      this.assertOnlyAsked(format, null, parse(text, format), fields)
+      this.assertOnlyAsked(c, format, null, parse(text, format), fields)
       if (await this.source.exists(path, ref)) throw new CmsError(`${path} already exists.`)
       return { files: new Map([[path, text]]), title: `New ${name}/${slug}`, note, result: { draft, created: `${name}/${slug}`, address: this.address(config, { collection: name, slug }) } }
     })
@@ -254,18 +256,22 @@ export class Cms {
     if (!Object.keys(fields).length) throw new CmsError('There is nothing to change.')
     for (const [path, value] of Object.entries(fields)) {
       assertEditable(c, name, path, format === 'md' || format === 'mdx')
-      const f = Object.hasOwn(c.fields, path) ? c.fields[path] : undefined
-      const problem = f && typeProblem(f, value)
-      if (problem) throw new CmsError(`"${path}" ${problem}.`)
+      const problem = valueProblem(c.fields, path, value)
+      if (problem) throw new CmsError(`${problem}.`)
       if (path === BODY && (format === 'md' || format === 'mdx') && value !== null && typeof value !== 'string') throw new CmsError('"body" must be text.')
     }
   }
 
-  /** What the file says now, against what was asked: no other field moved along, and no code came in. */
-  private assertOnlyAsked(format: Format, before: Data | null, after: Data, fields: Data) {
+  /** What the file says now, against what was asked: no other field moved along, no locked value inside a list, and no code came in. */
+  private assertOnlyAsked(c: Collection, format: Format, before: Data | null, after: Data, fields: Data) {
     const asked = new Set(Object.keys(fields).map((p) => p.split('.')[0]))
     const other = changedFields(before, after).filter((f) => !asked.has(f) && !(f === BODY && !before))
     if (other.length) throw new CmsError(`Not changed: this would also change ${other.map((f) => `"${f}"`).join(' and ')}.`)
+    const locked = lockedChanges(c.fields, before, after)
+    if (locked.length)
+      throw new CmsError(`Not changed: ${locked.map((l) => `"${l}"`).join(' and ')} is locked: only a person changes it, in the repository. Items with a locked field keep their place. You can change their other fields, or add an item at the end without the locked field.`)
+    const unknown = newItemFields(c.fields, before, after)
+    if (unknown.length) throw new CmsError(`Not changed: ${unknown.map((u) => `"${u}"`).join(' and ')} is not a field of that list. site_info shows which fields an item has.`)
     const code = newCode(format, before, after)[0]
     if (code) throw new CmsError(`Not changed: "${code.field}" ${codeMessage(code.code)}.`)
   }
@@ -282,7 +288,7 @@ export class Cms {
       const after = parse(next, entry.format)
       const changed = changedFields(before, after)
       if (!changed.length) throw new CmsError('That is already what it says. Nothing changed.')
-      this.assertOnlyAsked(entry.format, before, after, fields)
+      this.assertOnlyAsked(c, entry.format, before, after, fields)
       return { files: new Map([[entry.path, next]]), title: `Change ${name}/${slug}: ${Object.keys(fields).join(', ')}`, note, result: { draft, changed: `${name}/${slug}`, fields: changed } }
     })
   }
@@ -369,6 +375,12 @@ export class Cms {
     const found = await Promise.all(entries.filter((e) => e.after).map(async (e) => (await this.check(config, e.ref, e.after!, e.before, d.head)).map((f) => ({ entry: `${e.ref.collection}/${e.ref.slug}`, ...f }))))
     const line = (f: { entry: string } & Finding) => `${f.entry}: "${f.field}" ${f.message}`
     return { blocks: found.flat().filter((f) => f.level === 'block').map(line), warnings: found.flat().filter((f) => f.level === 'warning').map(line) }
+  }
+
+  /** Whether this person may publish, and what publishing does here. */
+  async publishing() {
+    const { config } = await this.live()
+    return { can_publish: RANK[(await this.source.access()).role] >= RANK[config.publishers], pull_request: config.publish === 'pull-request' }
   }
 
   async review(name: string) {
@@ -466,15 +478,25 @@ export class Cms {
   // ---------------------------------------------------------------- publish
 
   /** `version` is what review showed. Someone else may work in the same draft, and nobody has seen what they added. */
-  async publish(name: string, summary?: string, version?: string): Promise<Record<string, unknown>> {
+  private async ready(name: string, version?: string) {
     const { config, draft: d } = await this.open(name)
-    if (version !== undefined && !(version.length >= 7 && d.head.startsWith(version))) throw new CmsError(`Not published: draft "${name}" changed after the version you reviewed. Run review_draft again and show the person what is in it now.`)
-    await this.requireRole(config.publishers, 'publish')
+    if (version !== undefined && !(version.length >= 7 && d.head.startsWith(version))) throw new CmsError(`Not published: draft "${name}" changed after the version you reviewed. Look at the draft again: run review_draft and show the person what is in it now.`)
     if (!d.files.length) throw new CmsError(`Draft "${name}" has no changes.`)
     const { entries, code } = await this.diff(config, d)
     if (code.length && config.publish === 'merge') throw new CmsError(`Not published: this draft also changes code (${code.join(', ')}). A developer merges it, with a pull request.`)
     const { blocks, warnings } = await this.checks(config, d, entries)
     if (blocks.length) throw new CmsError(`Not published. First fix:\n${blocks.map((b) => `- ${b}`).join('\n')}`)
+    return { config, d, entries, warnings }
+  }
+
+  /** Stops where publish would stop, and publishes nothing. */
+  async assertReady(name: string, version?: string) {
+    await this.ready(name, version)
+  }
+
+  async publish(name: string, summary?: string, version?: string): Promise<Record<string, unknown>> {
+    await this.requireRole((await this.live()).config.publishers, 'publish')
+    const { config, d, entries, warnings } = await this.ready(name, version)
 
     const heading = summary ? oneLine(summary) : `Publish ${name}`
     const lines = d.commits.filter((c) => TRAILER.exec(c.message)?.[1] !== 'refresh').map((c) => `- ${title(c)}`).join('\n')
@@ -529,7 +551,7 @@ export class Cms {
       const now = (await this.source.read([old.path], ref)).get(old.path) ?? null
       if (text === now) throw new CmsError(`${name}/${slug} is already the same as in that version.`)
       const before = now === null ? {} : parse(now, old.format)
-      const locked = Object.entries(c.fields).filter(([k, f]) => f.locked && !same(getPath(before, k), getPath(parse(text, old.format), k))).map(([k]) => k)
+      const locked = lockedChanges(c.fields, before, parse(text, old.format))
       if (locked.length) throw new CmsError(`That version has another ${locked.map((l) => `"${l}"`).join(' and ')}, which is locked. A person restores it in the repository.`)
       return { files: new Map([[old.path, text]]), title: `Restore ${name}/${slug} from ${id.slice(0, 7)}`, result: { draft, restored: `${name}/${slug}`, from: title(known), next: 'Review the draft, then publish it.' } }
     })

@@ -4,17 +4,17 @@ import { Cms } from '../src/cms.js'
 import { GitSource } from '../src/source/git.js'
 import { GitHubSource } from '../src/source/github.js'
 import { FakeGitHub } from './fake-github.js'
-import { CONFIG, Repo } from './repo.js'
+import { CONFIG, FILES, Repo } from './repo.js'
 
 afterEach(() => vi.unstubAllGlobals())
 
 export const setups = {
-  git: (config?: object) => {
-    const repo = new Repo(config)
+  git: (config?: object, files?: Record<string, string>) => {
+    const repo = new Repo(config, files)
     return { repo, cms: new Cms(new GitSource(repo.dir)), github: null }
   },
-  github: (config?: object) => {
-    const repo = new Repo(config)
+  github: (config?: object, files?: Record<string, string>) => {
+    const repo = new Repo(config, files)
     const github = new FakeGitHub(repo)
     vi.stubGlobal('fetch', (input: string, init: RequestInit) => github.fetch(new Request(input, init)))
     return { repo, github, cms: new Cms(new GitHubSource('acme/bakery', 'good')) }
@@ -87,6 +87,37 @@ export const workflow = (kind: 'git' | 'github') => describe(`with ${kind}`, () 
     await expect(cms.editText('x', 'posts', 'hello', 'body', 'e', 'x')).rejects.toThrow(/occurs/)
     await expect(cms.updateEntry('x', 'posts', 'hello', { title: 'Hello' })).rejects.toThrow(/Nothing changed/)
     expect(await cms.drafts()).toEqual([])
+  })
+
+  it('keeps to the rules for the items of a list', async () => {
+    const home = { file: 'content/home.json', fields: { menu: { type: 'list', fields: { name: { required: true }, price: { type: 'number', locked: true } } } } }
+    const menu = [{ name: 'Rye', price: 4 }, { name: 'Bun', price: 1, note: 'small' }]
+    const { cms, repo } = setup({ ...CONFIG, collections: { ...CONFIG.collections, home } }, { ...FILES, 'content/home.json': JSON.stringify({ menu }) })
+    const change = (fields: Record<string, unknown>) => cms.updateEntry('menu', 'home', 'home', fields)
+
+    for (const fields of [
+      { 'menu.0.price': 1 },
+      { 'menu.0': { name: 'Rye', price: 1 } },
+      { menu: [menu[1], menu[0]] },
+      { menu: [menu[1]] },
+      { 'menu.0': null },
+      { menu: null },
+      { menu: [...menu, { name: 'Cake', price: 9 }] },
+      { 'menu.2.price': 9 },
+    ])
+      await expect(change(fields)).rejects.toThrow(/locked/)
+    await expect(change({ 'menu.0.name': 4 })).rejects.toThrow(/"menu\.0\.name" must be text/)
+    await expect(change({ 'menu.0.colour': 'red' })).rejects.toThrow(/no field "menu\.0\.colour"/)
+    await expect(change({ menu: [...menu, { name: 'Cake', colour: 'red' }] })).rejects.toThrow(/"menu\.2\.colour" is not a field/)
+    await expect(change({ menu: [...menu, 'Cake'] })).rejects.toThrow(/"menu\.2" must be a group/)
+    expect(await cms.drafts()).toEqual([])
+
+    await change({ 'menu.0.name': 'Rye bread' })
+    await change({ menu: [{ name: 'Rye bread', price: 4 }, { name: 'Bun', price: 1, note: 'smaller' }, { name: 'Cake' }] })
+    await change({ 'menu.2': null })
+    await cms.publish('menu')
+    expect(JSON.parse(repo.show('content/home.json')).menu).toEqual([{ name: 'Rye bread', price: 4 }, { name: 'Bun', price: 1, note: 'smaller' }])
+    expect((await cms.info()).collections.find((c) => c.name === 'home')!.fields).toMatchObject({ menu: { type: 'list', fields: { price: { type: 'number', locked: true } } } })
   })
 
   it('undoes one change and keeps the others', async () => {

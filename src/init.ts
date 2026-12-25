@@ -3,14 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { CONFIG_FILE, parseConfig } from './config.js'
-import { BODY, formatOf, parse, type Data } from './content.js'
+import { BODY, formatOf, isObject, parse, type Data } from './content.js'
 import { CmsError } from './errors.js'
 
 const ROOTS = /^(?:(?:src|app|site)\/)?(?:content|_?posts|_data|data|blog|articles|pages)(?:\/|$)/
 const IGNORE = /(^|\/)(node_modules|\.[^/]+|dist|build|_?drafts|i18n|locales)(\/|$)|(^|\/)(readme|changelog|license|package(-lock)?|tsconfig)[^/]*$/i
 const LOCK = /(^|_|-)(price|prices|amount|vat|rate|quote|rating)s?$/i
 
-type RawField = { type?: string; required?: boolean; locked?: boolean }
+type RawField = { type?: string; required?: boolean; locked?: boolean; fields?: Record<string, RawField> }
 
 function guessType(key: string, values: unknown[]): string {
   const all = (t: (v: unknown) => boolean) => values.every(t)
@@ -26,10 +26,10 @@ function guessType(key: string, values: unknown[]): string {
   return 'text'
 }
 
-function guessFields(entries: Data[]): Record<string, RawField> {
+function guessFields(entries: Data[], inList = false): Record<string, RawField> {
   const fields: Record<string, RawField> = {}
   for (const key of new Set(entries.flatMap(Object.keys))) {
-    if (key === BODY) continue
+    if (key === BODY && !inList) continue
     const values = entries.map((e) => e[key]).filter((v) => v !== undefined && v !== null)
     if (!values.length) continue
     const mixed = new Set(values.map((v) => (Array.isArray(v) ? 'list' : typeof v))).size > 1
@@ -39,10 +39,16 @@ function guessFields(entries: Data[]): Record<string, RawField> {
     if (type !== 'text') f.type = type
     if (values.length === entries.length && entries.length > 1) f.required = true
     if (LOCK.test(key)) f.locked = true
+    else if (type === 'list') {
+      const items = values.flat()
+      if (items.length && items.every(isObject)) f.fields = guessFields(items, true)
+    }
     fields[key] = f
   }
   return fields
 }
+
+const lockedIn = (fields: Record<string, RawField>, at: string): string[] => Object.entries(fields).flatMap(([k, f]) => (f.locked ? [`${at}.${k}`] : lockedIn(f.fields ?? {}, `${at}.${k}`)))
 
 export function init(dir: string): { config: string; collections: string[]; locked: string[]; skipped: string[] } {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).trim()
@@ -79,7 +85,7 @@ export function init(dir: string): { config: string; collections: string[]; lock
   const add = (path: string, where: object, entries: Data[]) => {
     const name = nameFor(path)
     const fields = guessFields(entries)
-    for (const [k, f] of Object.entries(fields)) if (f.locked) locked.push(`${name}.${k}`)
+    locked.push(...lockedIn(fields, name))
     collections[name] = { ...where, fields }
   }
 

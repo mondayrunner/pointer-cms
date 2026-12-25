@@ -19,6 +19,9 @@ const field = z.strictObject({
   options: z.array(z.string()).optional().describe('Allowed values of a select'),
   collection: z.string().optional().describe('The collection a reference points to'),
   locked: z.boolean().default(false).describe('An agent can read it but never change it: prices, results, quotes, legal text'),
+  get fields(): z.ZodOptional<z.ZodRecord<z.ZodString, typeof field>> {
+    return z.record(z.string(), field).optional().describe('What every item of a list has')
+  },
 })
 
 const collection = z
@@ -55,18 +58,22 @@ const config = z
     collections: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'use lowercase letters, digits and hyphens'), collection),
   })
   .superRefine((c, ctx) => {
-    for (const [name, col] of Object.entries(c.collections)) {
-      for (const [key, f] of Object.entries(col.fields)) {
-        const path = ['collections', name, 'fields', key]
+    const check = (fields: Record<string, z.infer<typeof field>>, at: string[]) => {
+      for (const [key, f] of Object.entries(fields)) {
+        const path = [...at, key]
         if (f.type === 'select' && !f.options?.length) ctx.addIssue({ code: 'custom', path, message: 'a select needs "options"' })
         if (f.type === 'reference' && !c.collections[f.collection ?? '']) ctx.addIssue({ code: 'custom', path, message: 'a reference needs "collection", the name of a collection in this file' })
+        if (f.fields && f.type !== 'list') ctx.addIssue({ code: 'custom', path, message: 'only a list has "fields"; for a group, write the path, like "seo.title"' })
+        else if (f.fields) check(f.fields, [...path, 'fields'])
       }
     }
+    for (const [name, col] of Object.entries(c.collections)) check(col.fields, ['collections', name, 'fields'])
   })
 
 export type Config = z.infer<typeof config>
 export type Collection = Config['collections'][string]
 export type Field = Collection['fields'][string]
+export type Fields = Record<string, Field>
 export type Format = NonNullable<Collection['format']>
 
 export function parseConfig(text: string): Config {
