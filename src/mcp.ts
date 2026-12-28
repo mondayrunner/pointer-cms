@@ -30,10 +30,12 @@ function fromText(value: unknown): unknown {
 export interface ServerOptions {
   /** More than one site: every tool gets a "site" argument. */
   sites: Record<string, Cms>
+  /** The hosted version has a screen where a person publishes. The agent then gives them this address instead of publishing. */
+  approveAt?: (site: string, draft: string, summary?: string) => string
   version?: string
 }
 
-export function createServer({ sites, version = '1.0.0' }: ServerOptions): McpServer {
+export function createServer({ sites, approveAt, version = '1.0.0' }: ServerOptions): McpServer {
   const names = Object.keys(sites)
   if (!names.length) throw new CmsError('No site is configured.')
   const several = names.length > 1
@@ -55,11 +57,12 @@ export function createServer({ sites, version = '1.0.0' }: ServerOptions): McpSe
   const DRAFT = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
   const OUTSIDE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
 
-  function tool<S extends z.ZodRawShape>(name: string, title: string, description: string, annotations: object, shape: S, run: (cms: Cms, args: z.infer<z.ZodObject<S>>) => Promise<unknown>) {
+  function tool<S extends z.ZodRawShape>(name: string, title: string, description: string, annotations: object, shape: S, run: (cms: Cms, args: z.infer<z.ZodObject<S>>, site: string) => Promise<unknown>) {
     server.registerTool(name, { title, description, annotations, inputSchema: z.object({ ...site, ...shape }) }, async (args: Record<string, unknown>) => {
       try {
-        const cms = sites[(args.site as string | undefined) ?? names[0]!]!
-        return { content: [{ type: 'text' as const, text: JSON.stringify(await run(cms, args as z.infer<z.ZodObject<S>>), null, 1) }] }
+        const target = (args.site as string | undefined) ?? names[0]!
+        const cms = sites[target]!
+        return { content: [{ type: 'text' as const, text: JSON.stringify(await run(cms, args as z.infer<z.ZodObject<S>>, target), null, 1) }] }
       } catch (e) {
         // A CmsError is meant for the person. Anything else is a bug: keep the details in the log.
         if (!(e instanceof CmsError)) console.error(`[pointer-cms] ${name}`, e)
@@ -68,7 +71,11 @@ export function createServer({ sites, version = '1.0.0' }: ServerOptions): McpSe
     })
   }
 
-  tool('site_info', 'About this site', 'The collections with their fields, the writing guidelines, what this person may do, and the open drafts. Call this first.', READ, {}, async (cms) => ({ how_to_work: INSTRUCTIONS, ...(await cms.info()) }))
+  tool('site_info', 'About this site', 'The collections with their fields, the writing guidelines, what this person may do, and the open drafts. Call this first.', READ, {}, async (cms) => {
+    const info = await cms.info()
+    const byPerson = approveAt && !(await cms.publishing()).pull_request
+    return { how_to_work: INSTRUCTIONS, ...info, ...(byPerson ? { publishing: 'publish_draft gives a link. The person opens it, reads the changes and puts the draft live.' } : {}) }
+  })
 
   tool('list_entries', 'List entries', 'The entries of a collection, live or as in a draft. With "search" only those that contain the text.', READ, { collection, search: z.string().optional(), draft: openDraft.optional() }, (cms, a) =>
     cms.list(a.collection, { draft: a.draft, search: a.search }),
@@ -127,10 +134,16 @@ export function createServer({ sites, version = '1.0.0' }: ServerOptions): McpSe
   tool(
     'publish_draft',
     'Publish',
-    'Put a draft live, or open a pull request when the site works that way (see site_info). Runs the checks first and stops if something blocks. Only when the person asked for it, after seeing review_draft.',
+    approveAt
+      ? 'Get the address where the person puts a draft live. It runs the checks first and stops if something blocks. Give them that link: only they can publish. If the site works with pull requests (see site_info), this opens the pull request. Only when the person asked for it, after seeing review_draft.'
+      : 'Put a draft live, or open a pull request when the site works that way (see site_info). Runs the checks first and stops if something blocks. Only when the person asked for it, after seeing review_draft.',
     OUTSIDE,
     { draft: openDraft, version: z.string().describe('The version from the review_draft that the person saw'), summary: z.string().optional().describe('One line for the history: what changes for a visitor') },
-    (cms, a) => cms.publish(a.draft, a.summary, a.version),
+    async (cms, a, site) => {
+      if (!approveAt || (await cms.publishing()).pull_request) return cms.publish(a.draft, a.summary, a.version)
+      await cms.assertReady(a.draft, a.version)
+      return { draft: a.draft, live: false, approve_at: approveAt(site, a.draft, a.summary), next: 'Not live yet. Give the person this link: they read the changes there and put the draft live themselves.' }
+    },
   )
 
   tool('discard_draft', 'Discard a draft', 'Delete a draft with all its changes. The live site stays as it is. Only when the person asked for it.', { ...DRAFT, destructiveHint: true }, { draft: openDraft }, (cms, a) => cms.discard(a.draft))

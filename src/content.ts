@@ -19,7 +19,7 @@ export function formatOf(path: string): Format | null {
 }
 
 const isMarkdown = (f: Format) => f === 'md' || f === 'mdx'
-const isObject = (v: unknown): v is Data => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isObject = (v: unknown): v is Data => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export function splitPath(path: string): (string | number)[] {
   const parts = path.split('.')
